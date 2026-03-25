@@ -1,0 +1,7 @@
+21/11/25
+08:50   09:30   OMGXI 8771 - Reviewed current Gantt loading behavior and identified performance issues with large projects
+09:30   10:27   OMGXI 8771 - Investigated Bryntum Gantt lazyLoad options and limitations for hierarchical tasks
+10:27   11:17   OMGXI 8771 - Posted detailed forum question about parent-based lazy loading and discussed approach with Bryntum support
+11:17   12:05   OMGXI 8771 - Tested expand + appendChild idea on demo; noted risks with date, duration, and dependency calculations
+12:05   12:50   OMGXI 8771 - Documented possible workaround using placeholder children; assessed maintenance complexity
+12:50   13:30   OMGXI 8771 - Summarized findings, forum discussion, and risks; shared final note on ticket
