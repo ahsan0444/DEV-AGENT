@@ -1,3 +1,7 @@
+/**
+ * @file entry-modal.tsx
+ * @description Modal component to create or edit a time entry. Pre-fills start and end times dynamically.
+ */
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -18,6 +22,10 @@ interface EntryModalProps {
   isSaving: boolean;
 }
 
+/**
+ * EntryModal Component
+ * Form dialog used to log work or update an existing logged entry.
+ */
 export function EntryModal({ 
   isOpen, 
   onClose, 
@@ -33,7 +41,7 @@ export function EntryModal({
   const [ticketId, setTicketId] = useState("");
   const [description, setDescription] = useState("");
 
-  // Reset or initialize form
+  // Reset or initialize form data whenever the modal opens
   useEffect(() => {
     if (isOpen) {
       if (initialData) {
@@ -59,6 +67,9 @@ export function EntryModal({
     }
   }, [isOpen, initialData, prefilledTicket, prefilledDesc]);
 
+  /**
+   * Submit handler for the time entry
+   */
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!startTime || !endTime || !ticketId || !description) return;
@@ -86,6 +97,7 @@ export function EntryModal({
 
         <form onSubmit={handleSubmit} className="space-y-5 mt-4">
           <div className="grid grid-cols-2 gap-4">
+            {/* Start Time Field */}
             <div className="space-y-2">
               <Label className="text-xs uppercase tracking-wider text-muted-foreground">Start Time</Label>
               <div className="relative">
@@ -99,6 +111,7 @@ export function EntryModal({
                 />
               </div>
             </div>
+            {/* End Time Field */}
             <div className="space-y-2">
               <Label className="text-xs uppercase tracking-wider text-muted-foreground">End Time</Label>
               <div className="relative">
@@ -114,6 +127,7 @@ export function EntryModal({
             </div>
           </div>
 
+          {/* Ticket ID Field */}
           <div className="space-y-2">
             <Label className="text-xs uppercase tracking-wider text-muted-foreground">Ticket ID</Label>
             <div className="relative">
@@ -128,6 +142,7 @@ export function EntryModal({
             </div>
           </div>
 
+          {/* Description Field */}
           <div className="space-y-2">
             <Label className="text-xs uppercase tracking-wider text-muted-foreground">Description</Label>
             <Textarea 
@@ -140,6 +155,7 @@ export function EntryModal({
             />
           </div>
 
+          {/* Actions */}
           <div className="pt-4 flex justify-end gap-3">
             <Button type="button" variant="outline" onClick={onClose} className="bg-transparent border-white/10 hover:bg-white/5 hover:text-white">
               Cancel

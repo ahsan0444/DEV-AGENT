@@ -1,9 +1,13 @@
+/**
+ * @file submit-day-modal.tsx
+ * @description Modal component to submit the day's time entries. Syncs entries to Basecamp and emails summary.
+ */
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { Send, CheckCircle, Terminal } from "lucide-react";
+import { Send, CheckCircle } from "lucide-react";
 import type { TimeEntry, SubmitDayInput } from "@workspace/api-client-react/src/generated/api.schemas";
 
 interface SubmitDayModalProps {
@@ -15,12 +19,21 @@ interface SubmitDayModalProps {
   isSubmitting: boolean;
 }
 
+/**
+ * SubmitDayModal Component
+ * Review view before dispatching a day's log out to integrated systems.
+ */
 export function SubmitDayModal({ isOpen, onClose, date, entries, onSubmit, isSubmitting }: SubmitDayModalProps) {
+  // Configurable options for submission
   const [sendEmail, setSendEmail] = useState(true);
   const [pushToBasecamp, setPushToBasecamp] = useState(true);
 
+  // Compute total hours of entries
   const totalHours = entries.reduce((sum, e) => sum + e.durationHours, 0);
 
+  /**
+   * Finalizes the submission with the selected boolean options.
+   */
   const handleSubmit = () => {
     onSubmit({
       date,
@@ -42,6 +55,7 @@ export function SubmitDayModal({ isOpen, onClose, date, entries, onSubmit, isSub
         </DialogHeader>
 
         <div className="py-6 space-y-6">
+          {/* Summary Stats */}
           <div className="bg-black/50 border border-white/10 rounded-xl p-4 flex items-center justify-between">
             <div>
               <p className="text-sm text-muted-foreground font-medium mb-1">Total Entries</p>
@@ -54,6 +68,7 @@ export function SubmitDayModal({ isOpen, onClose, date, entries, onSubmit, isSub
             </div>
           </div>
 
+          {/* Action Checkboxes */}
           <div className="space-y-4 bg-white/5 border border-white/5 rounded-xl p-4">
             <h4 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-2">Actions</h4>
             
@@ -83,6 +98,7 @@ export function SubmitDayModal({ isOpen, onClose, date, entries, onSubmit, isSub
           </div>
         </div>
 
+        {/* Footer Actions */}
         <div className="flex justify-end gap-3 border-t border-white/10 pt-4">
           <Button variant="outline" onClick={onClose} disabled={isSubmitting} className="bg-transparent border-white/10">
             Cancel

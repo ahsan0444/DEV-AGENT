@@ -1,3 +1,7 @@
+/**
+ * @file layout.tsx
+ * @description Main application layout component, featuring a sidebar and main content area.
+ */
 import { Link, useLocation } from "wouter";
 import { LayoutDashboard, Settings, Code, Zap } from "lucide-react";
 import { motion } from "framer-motion";
@@ -7,9 +11,14 @@ interface LayoutProps {
   children: React.ReactNode;
 }
 
+/**
+ * Layout Component
+ * Wraps the application content and provides a persistent sidebar navigation.
+ */
 export function Layout({ children }: LayoutProps) {
   const [location] = useLocation();
 
+  // Define sidebar navigation items
   const navItems = [
     { href: "/", icon: LayoutDashboard, label: "Daily Log" },
     { href: "/settings", icon: Settings, label: "Settings" },
@@ -22,10 +31,12 @@ export function Layout({ children }: LayoutProps) {
         <div className="h-14 flex items-center px-6 border-b border-white/5">
           <div className="flex items-center gap-2 text-primary">
             <Zap className="w-5 h-5 fill-current" />
-            <span className="font-bold tracking-tight text-lg text-white">DevLog</span>
+            {/* Updated Brand Name to DevFlow */}
+            <span className="font-bold tracking-tight text-lg text-white">DevFlow</span>
           </div>
         </div>
         
+        {/* Navigation Links */}
         <nav className="flex-1 px-3 py-6 space-y-1">
           {navItems.map((item) => {
             const isActive = location === item.href;
@@ -53,6 +64,7 @@ export function Layout({ children }: LayoutProps) {
           })}
         </nav>
 
+        {/* Developer Mode Status */}
         <div className="p-4 border-t border-white/5">
           <div className="flex items-center gap-3 px-3 py-2 bg-black/20 rounded-lg border border-white/5">
             <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center">
@@ -75,3 +87,4 @@ export function Layout({ children }: LayoutProps) {
     </div>
   );
 }
+

@@ -1,3 +1,7 @@
+/**
+ * @file use-entries.ts
+ * @description Provides custom React hooks for CRUD operations on time entries using react-query.
+ */
 import { useQueryClient } from "@tanstack/react-query";
 import { 
   useListEntries, 
@@ -14,12 +18,21 @@ import type {
 } from "@workspace/api-client-react/src/generated/api.schemas";
 import { useToast } from "@/hooks/use-toast";
 
+/**
+ * Hook to manage time entries (CRUD and Submit Day operations).
+ * Automates query cache invalidations.
+ * 
+ * @param date The date string (YYYY-MM-DD) to fetch entries for.
+ * @returns Object exposing entries data and mutation functions.
+ */
 export function useEntriesHooks(date: string) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
+  // Fetch entries for the specified date
   const entriesQuery = useListEntries({ date });
 
+  // Create Entry Mutation
   const createMutation = useCreateEntry({
     mutation: {
       onSuccess: () => {
@@ -32,6 +45,7 @@ export function useEntriesHooks(date: string) {
     }
   });
 
+  // Update Entry Mutation
   const updateMutation = useUpdateEntry({
     mutation: {
       onSuccess: () => {
@@ -44,6 +58,7 @@ export function useEntriesHooks(date: string) {
     }
   });
 
+  // Delete Entry Mutation
   const deleteMutation = useDeleteEntry({
     mutation: {
       onSuccess: () => {
@@ -56,6 +71,7 @@ export function useEntriesHooks(date: string) {
     }
   });
 
+  // Submit Day Mutation (Finalize entries for the day)
   const submitDayMutation = useSubmitDay({
     mutation: {
       onSuccess: (data) => {

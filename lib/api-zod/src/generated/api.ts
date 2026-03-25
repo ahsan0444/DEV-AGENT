@@ -139,6 +139,38 @@ export const GetBitbucketCommitsResponse = zod.array(
 );
 
 /**
+ * @summary Get Jira tickets assigned to the current user (default view, no search)
+ */
+export const GetMyJiraTicketsResponseItem = zod.object({
+  key: zod.string(),
+  summary: zod.string(),
+  status: zod.string(),
+  statusCategory: zod.string().describe("One of: To Do, In Progress, Done"),
+  issueType: zod.string(),
+  priority: zod.string().optional(),
+  updated: zod.string().optional(),
+});
+export const GetMyJiraTicketsResponse = zod.array(GetMyJiraTicketsResponseItem);
+
+/**
+ * @summary Get pull requests authored by the current user, grouped by state
+ */
+export const GetMyBitbucketPRsResponseItem = zod.object({
+  id: zod.number(),
+  title: zod.string(),
+  state: zod.string().describe("OPEN, MERGED, DECLINED, SUPERSEDED"),
+  repo: zod.string(),
+  sourceBranch: zod.string().optional(),
+  destBranch: zod.string().optional(),
+  createdOn: zod.string().optional(),
+  updatedOn: zod.string().optional(),
+  link: zod.string().optional(),
+});
+export const GetMyBitbucketPRsResponse = zod.array(
+  GetMyBitbucketPRsResponseItem,
+);
+
+/**
  * @summary Get active Basecamp todo lists
  */
 export const GetBasecampTodoListsResponseItem = zod.object({

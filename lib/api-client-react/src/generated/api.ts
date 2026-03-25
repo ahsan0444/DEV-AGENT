@@ -20,11 +20,13 @@ import type {
   AppSettings,
   BasecampTodoList,
   BitbucketCommit,
+  BitbucketPR,
   CreateTimeEntryInput,
   DeleteResult,
   GetBitbucketCommitsParams,
   HealthStatus,
   JiraTicket,
+  JiraTicketDetail,
   ListEntriesParams,
   SearchJiraTicketsParams,
   SubmitDayInput,
@@ -750,6 +752,156 @@ export function useGetBitbucketCommits<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetBitbucketCommitsQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Get Jira tickets assigned to the current user (default view, no search)
+ */
+export const getGetMyJiraTicketsUrl = () => {
+  return `/api/integrations/jira/my-tickets`;
+};
+
+export const getMyJiraTickets = async (
+  options?: RequestInit,
+): Promise<JiraTicketDetail[]> => {
+  return customFetch<JiraTicketDetail[]>(getGetMyJiraTicketsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetMyJiraTicketsQueryKey = () => {
+  return [`/api/integrations/jira/my-tickets`] as const;
+};
+
+export const getGetMyJiraTicketsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getMyJiraTickets>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyJiraTickets>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetMyJiraTicketsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getMyJiraTickets>>
+  > = ({ signal }) => getMyJiraTickets({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getMyJiraTickets>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetMyJiraTicketsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getMyJiraTickets>>
+>;
+export type GetMyJiraTicketsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get Jira tickets assigned to the current user (default view, no search)
+ */
+
+export function useGetMyJiraTickets<
+  TData = Awaited<ReturnType<typeof getMyJiraTickets>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyJiraTickets>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetMyJiraTicketsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Get pull requests authored by the current user, grouped by state
+ */
+export const getGetMyBitbucketPRsUrl = () => {
+  return `/api/integrations/bitbucket/my-prs`;
+};
+
+export const getMyBitbucketPRs = async (
+  options?: RequestInit,
+): Promise<BitbucketPR[]> => {
+  return customFetch<BitbucketPR[]>(getGetMyBitbucketPRsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetMyBitbucketPRsQueryKey = () => {
+  return [`/api/integrations/bitbucket/my-prs`] as const;
+};
+
+export const getGetMyBitbucketPRsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetMyBitbucketPRsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getMyBitbucketPRs>>
+  > = ({ signal }) => getMyBitbucketPRs({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetMyBitbucketPRsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getMyBitbucketPRs>>
+>;
+export type GetMyBitbucketPRsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get pull requests authored by the current user, grouped by state
+ */
+
+export function useGetMyBitbucketPRs<
+  TData = Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetMyBitbucketPRsQueryOptions(options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

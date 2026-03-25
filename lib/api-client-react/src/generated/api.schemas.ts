@@ -81,6 +81,30 @@ export interface BasecampTodoList {
   name: string;
 }
 
+export interface JiraTicketDetail {
+  key: string;
+  summary: string;
+  status: string;
+  /** One of: To Do, In Progress, Done */
+  statusCategory: string;
+  issueType: string;
+  priority?: string;
+  updated?: string;
+}
+
+export interface BitbucketPR {
+  id: number;
+  title: string;
+  /** OPEN, MERGED, DECLINED, SUPERSEDED */
+  state: string;
+  repo: string;
+  sourceBranch?: string;
+  destBranch?: string;
+  createdOn?: string;
+  updatedOn?: string;
+  link?: string;
+}
+
 export interface AppSettings {
   basecampTodoListIds: string[];
   emailRecipients: string;

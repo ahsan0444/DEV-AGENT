@@ -1,3 +1,7 @@
+/**
+ * @file settings.tsx
+ * @description Settings page for managing app configurations such as connected accounts, basecamp lists, and email preferences.
+ */
 import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -12,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Settings2, Save, Mail, Github, Trello, Layers } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 
+// Zod schema for validating the settings form
 const settingsSchema = z.object({
   basecampTodoListIds: z.string().min(1, "At least one list ID is required"),
   emailRecipients: z.string().min(1, "Email recipients are required"),
@@ -19,9 +24,14 @@ const settingsSchema = z.object({
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
 
+/**
+ * SettingsPage Component
+ * Displays readonly connected integrations and allows editing editable configurations.
+ */
 export default function SettingsPage() {
   const { settings, isLoading, updateSettings, isUpdating } = useAppSettings();
 
+  // Initialize the form with react-hook-form and zod resolver
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
     defaultValues: {
@@ -30,7 +40,7 @@ export default function SettingsPage() {
     },
   });
 
-  // Load initial settings into form
+  // Load initial settings from the API into the form state when ready
   useEffect(() => {
     if (settings) {
       form.reset({
@@ -40,6 +50,11 @@ export default function SettingsPage() {
     }
   }, [settings, form]);
 
+  /**
+   * Submit handler for the settings form
+   * Splits comma-separated basecamp list IDs into an array
+   * @param data Validated form data
+   */
   const onSubmit = (data: SettingsFormValues) => {
     updateSettings({
       basecampTodoListIds: data.basecampTodoListIds.split(",").map(s => s.trim()).filter(Boolean),
@@ -77,6 +92,7 @@ export default function SettingsPage() {
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Gmail Connection Status */}
                     <div className="flex items-center justify-between p-4 rounded-xl bg-black/40 border border-white/5">
                       <div className="flex items-center gap-3">
                         <Mail className="w-5 h-5 text-red-400" />
@@ -88,6 +104,7 @@ export default function SettingsPage() {
                       <Badge variant="outline" className="bg-green-500/10 text-green-400 border-green-500/30">Connected</Badge>
                     </div>
 
+                    {/* Jira Connection Status */}
                     <div className="flex items-center justify-between p-4 rounded-xl bg-black/40 border border-white/5">
                       <div className="flex items-center gap-3">
                         <Trello className="w-5 h-5 text-blue-400" />
@@ -99,6 +116,7 @@ export default function SettingsPage() {
                       <Badge variant="outline" className="bg-green-500/10 text-green-400 border-green-500/30">Connected</Badge>
                     </div>
 
+                    {/* Bitbucket Connection Status */}
                     <div className="flex items-center justify-between p-4 rounded-xl bg-black/40 border border-white/5">
                       <div className="flex items-center gap-3">
                         <Github className="w-5 h-5 text-white" />
@@ -110,6 +128,7 @@ export default function SettingsPage() {
                       <Badge variant="outline" className="bg-green-500/10 text-green-400 border-green-500/30">Connected</Badge>
                     </div>
 
+                    {/* Basecamp Connection Status */}
                     <div className="flex items-center justify-between p-4 rounded-xl bg-black/40 border border-white/5">
                       <div className="flex items-center gap-3">
                         <Layers className="w-5 h-5 text-green-400" />
@@ -124,7 +143,7 @@ export default function SettingsPage() {
                 </CardContent>
               </Card>
 
-              {/* Editable Settings */}
+              {/* Editable Settings Form */}
               <Card className="glass-panel bg-card/40 border-white/10 shadow-mac-sm">
                 <CardHeader>
                   <CardTitle className="text-lg">App Configuration</CardTitle>
