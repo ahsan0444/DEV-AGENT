@@ -1,0 +1,17 @@
+packages:
+  "date-fns": "For elegant date formatting and manipulation"
+  "framer-motion": "For premium mac-native UI animations and transitions"
+  "react-hook-form": "For robust form state management"
+  "@hookform/resolvers": "For integrating Zod validation with forms"
+  "zod": "For runtime type safety and form validation schemas"
+  "usehooks-ts": "For utility hooks like useDebounce for Jira search"
+
+images:
+  - path: "artifacts/devlog/public/images/empty-state.png"
+    description: "A dark, highly polished, abstract glowing wireframe of a clock or geometric timeline, sleek and professional, dark mode, developer aesthetic"
+    aspect_ratio: "1:1"
+
+notes:
+  - App relies on generated @workspace/api-client-react hooks
+  - Implements a 3-column dense desktop-style layout suitable for a Mac native application wrapper
+  - All icons use lucide-react

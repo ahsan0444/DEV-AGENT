@@ -1,22 +1,27 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: DevLog API - Daily time tracking with Basecamp, Gmail, Jira and Bitbucket integrations
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: entries
+    description: Time log entries
+  - name: integrations
+    description: External service integrations
+  - name: settings
+    description: App settings
+
 paths:
   /healthz:
     get:
       operationId: healthCheck
       tags: [health]
       summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
@@ -24,6 +29,196 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /entries:
+    get:
+      operationId: listEntries
+      tags: [entries]
+      summary: List all time entries
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+          description: Filter by date (YYYY-MM-DD)
+      responses:
+        "200":
+          description: List of time entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TimeEntry"
+    post:
+      operationId: createEntry
+      tags: [entries]
+      summary: Create a new time entry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTimeEntryInput"
+      responses:
+        "201":
+          description: Created entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeEntry"
+
+  /entries/{id}:
+    put:
+      operationId: updateEntry
+      tags: [entries]
+      summary: Update a time entry
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTimeEntryInput"
+      responses:
+        "200":
+          description: Updated entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TimeEntry"
+    delete:
+      operationId: deleteEntry
+      tags: [entries]
+      summary: Delete a time entry
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
+  /entries/submit-day:
+    post:
+      operationId: submitDay
+      tags: [entries]
+      summary: Submit end-of-day log — sends email and pushes to Basecamp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitDayInput"
+      responses:
+        "200":
+          description: Submission result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmitDayResult"
+
+  /integrations/jira/search:
+    get:
+      operationId: searchJiraTickets
+      tags: [integrations]
+      summary: Search Jira tickets
+      parameters:
+        - name: query
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Jira tickets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/JiraTicket"
+
+  /integrations/bitbucket/commits:
+    get:
+      operationId: getBitbucketCommits
+      tags: [integrations]
+      summary: Get recent Bitbucket commits
+      parameters:
+        - name: repo
+          in: query
+          schema:
+            type: string
+        - name: date
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Commits
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BitbucketCommit"
+
+  /integrations/basecamp/todo-lists:
+    get:
+      operationId: getBasecampTodoLists
+      tags: [integrations]
+      summary: Get active Basecamp todo lists
+      responses:
+        "200":
+          description: Todo lists
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BasecampTodoList"
+
+  /settings:
+    get:
+      operationId: getSettings
+      tags: [settings]
+      summary: Get current app settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppSettings"
+    put:
+      operationId: updateSettings
+      tags: [settings]
+      summary: Update app settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSettingsInput"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppSettings"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +229,197 @@ components:
       required:
         - status
 
+    TimeEntry:
+      type: object
+      properties:
+        id:
+          type: integer
+        date:
+          type: string
+          description: Date in YYYY-MM-DD format
+        startTime:
+          type: string
+          description: Start time HH:MM
+        endTime:
+          type: string
+          description: End time HH:MM
+        ticketId:
+          type: string
+          description: e.g. OMGXI-8771
+        description:
+          type: string
+        durationHours:
+          type: number
+        basecampSynced:
+          type: boolean
+        createdAt:
+          type: string
+      required:
+        - id
+        - date
+        - startTime
+        - endTime
+        - ticketId
+        - description
+        - durationHours
+        - basecampSynced
+        - createdAt
+
+    CreateTimeEntryInput:
+      type: object
+      properties:
+        date:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        ticketId:
+          type: string
+        description:
+          type: string
+      required:
+        - date
+        - startTime
+        - endTime
+        - ticketId
+        - description
+
+    UpdateTimeEntryInput:
+      type: object
+      properties:
+        date:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        ticketId:
+          type: string
+        description:
+          type: string
+
+    DeleteResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+      required:
+        - success
+
+    SubmitDayInput:
+      type: object
+      properties:
+        date:
+          type: string
+          description: Date to submit (YYYY-MM-DD)
+        sendEmail:
+          type: boolean
+        pushToBasecamp:
+          type: boolean
+      required:
+        - date
+
+    SubmitDayResult:
+      type: object
+      properties:
+        emailSent:
+          type: boolean
+        emailError:
+          type: string
+        basecampPushed:
+          type: integer
+          description: Number of entries successfully pushed
+        basecampErrors:
+          type: array
+          items:
+            type: string
+        totalEntries:
+          type: integer
+      required:
+        - emailSent
+        - basecampPushed
+        - totalEntries
+
+    JiraTicket:
+      type: object
+      properties:
+        key:
+          type: string
+        summary:
+          type: string
+        status:
+          type: string
+        issueType:
+          type: string
+      required:
+        - key
+        - summary
+        - status
+        - issueType
+
+    BitbucketCommit:
+      type: object
+      properties:
+        hash:
+          type: string
+        message:
+          type: string
+        date:
+          type: string
+        repo:
+          type: string
+        author:
+          type: string
+      required:
+        - hash
+        - message
+        - date
+        - repo
+        - author
+
+    BasecampTodoList:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+
+    AppSettings:
+      type: object
+      properties:
+        basecampTodoListIds:
+          type: array
+          items:
+            type: string
+        emailRecipients:
+          type: string
+        gmailUser:
+          type: string
+        jiraBaseUrl:
+          type: string
+        jiraUserEmail:
+          type: string
+        bitbucketUsername:
+          type: string
+      required:
+        - basecampTodoListIds
+        - emailRecipients
+        - gmailUser
+        - jiraBaseUrl
+        - jiraUserEmail
+        - bitbucketUsername
+
+    UpdateSettingsInput:
+      type: object
+      properties:
+        basecampTodoListIds:
+          type: array
+          items:
+            type: string
+        emailRecipients:
+          type: string
