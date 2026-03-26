@@ -187,6 +187,14 @@ export const GetBasecampTodoListsResponse = zod.array(
 export const GetSettingsResponse = zod.object({
   basecampTodoListIds: zod.array(zod.string()),
   emailRecipients: zod.string(),
+  emailGreeting: zod
+    .string()
+    .optional()
+    .describe('Opening line of the daily log email (e.g. \"AOA Sir,\")'),
+  emailSignature: zod
+    .string()
+    .optional()
+    .describe("Multi-line closing signature block"),
   gmailUser: zod.string(),
   jiraBaseUrl: zod.string(),
   jiraUserEmail: zod.string(),
@@ -199,11 +207,21 @@ export const GetSettingsResponse = zod.object({
 export const UpdateSettingsBody = zod.object({
   basecampTodoListIds: zod.array(zod.string()).optional(),
   emailRecipients: zod.string().optional(),
+  emailGreeting: zod.string().optional(),
+  emailSignature: zod.string().optional(),
 });
 
 export const UpdateSettingsResponse = zod.object({
   basecampTodoListIds: zod.array(zod.string()),
   emailRecipients: zod.string(),
+  emailGreeting: zod
+    .string()
+    .optional()
+    .describe('Opening line of the daily log email (e.g. \"AOA Sir,\")'),
+  emailSignature: zod
+    .string()
+    .optional()
+    .describe("Multi-line closing signature block"),
   gmailUser: zod.string(),
   jiraBaseUrl: zod.string(),
   jiraUserEmail: zod.string(),

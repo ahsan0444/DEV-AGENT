@@ -108,6 +108,10 @@ export interface BitbucketPR {
 export interface AppSettings {
   basecampTodoListIds: string[];
   emailRecipients: string;
+  /** Opening line of the daily log email (e.g. "AOA Sir,") */
+  emailGreeting?: string;
+  /** Multi-line closing signature block */
+  emailSignature?: string;
   gmailUser: string;
   jiraBaseUrl: string;
   jiraUserEmail: string;
@@ -117,6 +121,8 @@ export interface AppSettings {
 export interface UpdateSettingsInput {
   basecampTodoListIds?: string[];
   emailRecipients?: string;
+  emailGreeting?: string;
+  emailSignature?: string;
 }
 
 export type ListEntriesParams = {

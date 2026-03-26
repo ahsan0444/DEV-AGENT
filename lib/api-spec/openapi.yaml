@@ -481,6 +481,12 @@ components:
             type: string
         emailRecipients:
           type: string
+        emailGreeting:
+          type: string
+          description: Opening line of the daily log email (e.g. "AOA Sir,")
+        emailSignature:
+          type: string
+          description: Multi-line closing signature block
         gmailUser:
           type: string
         jiraBaseUrl:
@@ -505,4 +511,8 @@ components:
           items:
             type: string
         emailRecipients:
+          type: string
+        emailGreeting:
+          type: string
+        emailSignature:
           type: string

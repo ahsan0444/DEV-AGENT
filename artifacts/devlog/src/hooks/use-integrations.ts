@@ -8,6 +8,17 @@ import {
   useGetMyJiraTickets,
   useGetMyBitbucketPRs
 } from "@workspace/api-client-react";
+import type {
+  JiraTicketDetail,
+  BitbucketCommit,
+  BitbucketPR,
+} from "@workspace/api-client-react/src/generated/api.schemas";
+
+// Module-level stable empty arrays — prevents "|| []" from creating a new
+// reference on every render, which would break useEffect dependency arrays.
+const EMPTY_TICKETS: JiraTicketDetail[] = [];
+const EMPTY_COMMITS: BitbucketCommit[] = [];
+const EMPTY_PRS: BitbucketPR[] = [];
 
 /**
  * Hook to manage integrations data fetching.
@@ -41,13 +52,13 @@ export function useIntegrationsHooks(date: string, jiraQuery: string) {
   });
 
   return {
-    jiraTickets: jiraQueryData.data || [],
+    jiraTickets: jiraQueryData.data ?? EMPTY_TICKETS,
     isJiraLoading: jiraQueryData.isLoading && jiraQueryData.fetchStatus !== 'idle',
-    myJiraTickets: myJiraTicketsData.data || [],
+    myJiraTickets: myJiraTicketsData.data ?? EMPTY_TICKETS,
     isMyJiraLoading: myJiraTicketsData.isLoading,
-    bitbucketCommits: bitbucketQueryData.data || [],
+    bitbucketCommits: bitbucketQueryData.data ?? EMPTY_COMMITS,
     isBitbucketLoading: bitbucketQueryData.isLoading,
-    myBitbucketPRs: myBitbucketPRsData.data || [],
+    myBitbucketPRs: myBitbucketPRsData.data ?? EMPTY_PRS,
     isMyBitbucketPRsLoading: myBitbucketPRsData.isLoading,
   };
 }

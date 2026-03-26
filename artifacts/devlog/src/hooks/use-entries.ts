@@ -12,11 +12,17 @@ import {
   getListEntriesQueryKey,
 } from "@workspace/api-client-react";
 import type { 
+  TimeEntry,
   CreateTimeEntryInput, 
   UpdateTimeEntryInput, 
   SubmitDayInput 
 } from "@workspace/api-client-react/src/generated/api.schemas";
 import { useToast } from "@/hooks/use-toast";
+
+// Module-level stable empty array — prevents "|| []" from creating a new
+// array reference on every render, which would break useEffect dependency
+// arrays in consumers and cause infinite re-render loops.
+const EMPTY_ENTRIES: TimeEntry[] = [];
 
 /**
  * Hook to manage time entries (CRUD and Submit Day operations).
@@ -89,7 +95,7 @@ export function useEntriesHooks(date: string) {
   });
 
   return {
-    entries: entriesQuery.data || [],
+    entries: entriesQuery.data ?? EMPTY_ENTRIES,
     isLoading: entriesQuery.isLoading,
     isError: entriesQuery.isError,
     createEntry: (data: CreateTimeEntryInput) => createMutation.mutate({ data }),

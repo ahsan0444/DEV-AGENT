@@ -7,16 +7,12 @@
  *   GET    /api/entries?date=YYYY-MM-DD  — list entries for a date
  *   POST   /api/entries                  — create a new entry
  *   PUT    /api/entries/:id              — update an existing entry
- *   DELETE /api/entries/:id              — delete an entry
- *   POST   /api/entries/submit-day       — end-of-day: send email + push to Basecamp
- *
- * All entry data is stored in the `time_entries` PostgreSQL table via Drizzle ORM.
- * The Basecamp integration uses the Classic Basecamp API (basecamphq.com) with XML payloads.
- * The email integration uses Gmail via nodemailer with an App Password (not OAuth).
+ *   DELETE /api/entries/:id             — delete an entry
+ *   POST   /api/entries/submit-day       — end-of-day: email + Basecamp sync
  */
 
 import { Router } from "express";
-import { db, timeEntriesTable } from "@workspace/db";
+import { db, timeEntriesTable, settingsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { z } from "zod/v4";
 import nodemailer from "nodemailer";
@@ -24,10 +20,11 @@ import axios from "axios";
 
 const router = Router();
 
-/**
- * Calculates the duration in decimal hours between two HH:MM time strings.
- * Example: calcDuration("09:30", "11:15") → 1.75
- */
+// ─────────────────────────────────────────────────────────
+// Utility helpers
+// ─────────────────────────────────────────────────────────
+
+/** Calculates decimal hours between two HH:MM strings. */
 function calcDuration(start: string, end: string): number {
   const [sh, sm] = start.split(":").map(Number);
   const [eh, em] = end.split(":").map(Number);
@@ -35,29 +32,32 @@ function calcDuration(start: string, end: string): number {
 }
 
 /**
- * Converts a YYYY-MM-DD string into a human-readable date string.
- * Used in the email subject and body.
- * Example: "2025-11-21" → "Friday, 21 November 2025"
+ * Formats YYYY-MM-DD → DD/MM/YY as used in the email body.
+ * Example: "2026-01-07" → "07/01/26"
  */
-function formatDate(raw: string): string {
-  const d = new Date(raw + "T00:00:00");
-  return d.toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+function formatDateShort(raw: string): string {
+  const [y, m, d] = raw.split("-");
+  return `${d}/${m}/${y.slice(2)}`;
 }
 
-// ─────────────────────────────────────────────
+/** Reads a single setting from the DB, or returns the fallback. */
+async function getSetting(key: string, fallback = ""): Promise<string> {
+  const rows = await db.select().from(settingsTable).where(eq(settingsTable.key, key));
+  return rows[0]?.value ?? fallback;
+}
+
+// ─────────────────────────────────────────────────────────
+// CRUD Routes
+// ─────────────────────────────────────────────────────────
+
 // GET /api/entries?date=YYYY-MM-DD
-// Returns all time entries for the given date.
-// If no date param is provided, returns all entries across all dates.
-// ─────────────────────────────────────────────
 router.get("/", async (req, res) => {
   try {
     const { date } = req.query;
-    let rows;
-    if (date && typeof date === "string") {
-      rows = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
-    } else {
-      rows = await db.select().from(timeEntriesTable);
-    }
+    const rows = date && typeof date === "string"
+      ? await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date))
+      : await db.select().from(timeEntriesTable);
+
     res.json(rows.map(r => ({
       id: r.id,
       date: r.date,
@@ -75,12 +75,8 @@ router.get("/", async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────
-// POST /api/entries
-// Creates a new time entry. Duration is auto-calculated from startTime/endTime.
-// ─────────────────────────────────────────────
+// POST /api/entries — create a new entry, auto-calculate duration
 router.post("/", async (req, res) => {
-  // Validate the request body against expected fields
   const schema = z.object({
     date: z.string(),
     startTime: z.string(),
@@ -92,33 +88,24 @@ router.post("/", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error });
 
   const { date, startTime, endTime, ticketId, description } = parsed.data;
-  // Auto-calculate hours so the UI and email always display accurate time
   const durationHours = calcDuration(startTime, endTime);
 
   try {
     const [row] = await db.insert(timeEntriesTable).values({
       date, startTime, endTime, ticketId, description, durationHours
     }).returning();
-    res.status(201).json({
-      ...row,
-      createdAt: row.createdAt?.toISOString(),
-    });
+    res.status(201).json({ ...row, createdAt: row.createdAt?.toISOString() });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Failed to create entry" });
   }
 });
 
-// ─────────────────────────────────────────────
-// PUT /api/entries/:id
-// Updates an existing entry. Only provided fields are changed.
-// Duration is recalculated if startTime or endTime changes.
-// ─────────────────────────────────────────────
+// PUT /api/entries/:id — update entry fields
 router.put("/:id", async (req, res) => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) return res.status(400).json({ error: "Invalid id" });
 
-  // All fields are optional — only what the user changed is sent
   const schema = z.object({
     date: z.string().optional(),
     startTime: z.string().optional(),
@@ -130,12 +117,10 @@ router.put("/:id", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
   try {
-    // Fetch the current entry so we can fall back to existing times when recalculating duration
     const existing = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.id, id));
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
     const updates: Record<string, unknown> = { ...parsed.data };
-    // Recalculate duration using the most up-to-date start and end times
     const start = parsed.data.startTime || existing[0].startTime;
     const end = parsed.data.endTime || existing[0].endTime;
     updates.durationHours = calcDuration(start, end);
@@ -148,10 +133,7 @@ router.put("/:id", async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────
 // DELETE /api/entries/:id
-// Permanently removes an entry from the database.
-// ─────────────────────────────────────────────
 router.delete("/:id", async (req, res) => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) return res.status(400).json({ error: "Invalid id" });
@@ -165,17 +147,20 @@ router.delete("/:id", async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────
+// ─────────────────────────────────────────────────────────
 // POST /api/entries/submit-day
-// The main end-of-day action. Given a date, this endpoint will:
-//   1. Optionally send a formatted HTML email to team leads via Gmail SMTP
-//   2. Optionally push each un-synced entry to Basecamp as a time log
 //
-// The Basecamp logic mirrors the original Python script:
-//   - For each entry, scan the active sprint todo lists to find the matching ticket
-//   - Once found, POST a time-entry XML payload to that todo's time_entries endpoint
-//   - Mark the DB entry as basecampSynced=true on success so it isn't double-submitted
-// ─────────────────────────────────────────────
+// End-of-day action that:
+//   1. Sends a plain-text style email matching the team's format
+//   2. Syncs entries to Basecamp — always targeting the LATEST sprint
+//      (determined by highest todo-list ID in the configured list)
+//
+// Basecamp behaviour:
+//   - Searches ALL sprint lists for each ticket, uses match from the newest list
+//   - If no match found AND it's the user's own Jira ticket → creates the todo
+//     and assigns it to themselves, then logs time
+//   - If no match and NOT the user's ticket → skips Basecamp, marks as "not logged"
+// ─────────────────────────────────────────────────────────
 router.post("/submit-day", async (req, res) => {
   const schema = z.object({
     date: z.string(),
@@ -186,161 +171,279 @@ router.post("/submit-day", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
   const { date, sendEmail, pushToBasecamp } = parsed.data;
-
-  // Fetch all entries for the given date upfront
   const entries = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
 
-  // This object is populated as each action completes and returned to the frontend
   const result: {
     emailSent: boolean;
     emailError?: string;
     basecampPushed: number;
     basecampErrors: string[];
+    basecampSkipped: string[];
     totalEntries: number;
   } = {
     emailSent: false,
     basecampPushed: 0,
     basecampErrors: [],
+    basecampSkipped: [],
     totalEntries: entries.length,
   };
 
-  // ── EMAIL ──────────────────────────────────────────────────────────
+  // ─── EMAIL ─────────────────────────────────────────────
   if (sendEmail) {
     try {
       const gmailUser = process.env.GMAIL_USER;
       const gmailPass = process.env.GMAIL_APP_PASSWORD;
-      const recipients = process.env.EMAIL_RECIPIENTS;
+      const recipients = await getSetting("emailRecipients", process.env.EMAIL_RECIPIENTS || "");
 
       if (!gmailUser || !gmailPass || !recipients) throw new Error("Email not configured");
 
-      // Use nodemailer with Gmail's built-in service config + App Password
+      // Load customisable greeting and signature from settings DB
+      const greeting = await getSetting("emailGreeting", "AOA Sir,");
+      const signature = await getSetting(
+        "emailSignature",
+        "Regards,\nAhsan Zaheer (Senior Software Engineer)\nJin Technologies Private Limited\nhttp://www.jintech.com"
+      );
+
+      // Build the unique ticket list for the summary paragraph
+      const uniqueTickets = [...new Set(entries.map(e => e.ticketId))];
+
+      // Auto-generate a brief summary: list tickets + first description of each ticket
+      const descSnippets = uniqueTickets
+        .map(t => entries.find(e => e.ticketId === t)?.description || "")
+        .filter(Boolean)
+        .slice(0, 4)
+        .join(". ");
+      const summaryParagraph = `Currently working on tickets ${uniqueTickets.join(", ")}. ${descSnippets}.`;
+
+      // Format each entry as:  HH:MM HH:MM TICKET – Description
+      // Using em-dash (–) to match the team's style
+      const logLines = entries
+        .sort((a, b) => a.startTime.localeCompare(b.startTime))
+        .map(e => `${e.startTime} ${e.endTime} ${e.ticketId} \u2013 ${e.description}`)
+        .join("\n");
+
+      // Assemble the plain-text email body matching the team's exact format
+      const plainBody = [
+        greeting,
+        "",
+        summaryParagraph,
+        "",
+        formatDateShort(date),
+        "",
+        logLines,
+        "",
+        signature,
+      ].join("\n");
+
       const transporter = nodemailer.createTransport({
         service: "gmail",
         auth: { user: gmailUser, pass: gmailPass },
       });
 
-      const totalHours = entries.reduce((s, e) => s + e.durationHours, 0);
-
-      // Build an HTML table row for each entry
-      const tableRows = entries.map(e =>
-        `<tr>
-          <td style="padding:6px 12px;border:1px solid #ddd;">${e.startTime}</td>
-          <td style="padding:6px 12px;border:1px solid #ddd;">${e.endTime}</td>
-          <td style="padding:6px 12px;border:1px solid #ddd;">${e.durationHours.toFixed(2)}h</td>
-          <td style="padding:6px 12px;border:1px solid #ddd;font-weight:bold;">${e.ticketId}</td>
-          <td style="padding:6px 12px;border:1px solid #ddd;">${e.description}</td>
-        </tr>`
-      ).join("");
-
-      const html = `
-        <h2>Daily Work Log — ${formatDate(date)}</h2>
-        <table style="border-collapse:collapse;width:100%;font-family:sans-serif;">
-          <thead>
-            <tr style="background:#f5f5f5;">
-              <th style="padding:8px 12px;border:1px solid #ddd;text-align:left;">Start</th>
-              <th style="padding:8px 12px;border:1px solid #ddd;text-align:left;">End</th>
-              <th style="padding:8px 12px;border:1px solid #ddd;text-align:left;">Hours</th>
-              <th style="padding:8px 12px;border:1px solid #ddd;text-align:left;">Ticket</th>
-              <th style="padding:8px 12px;border:1px solid #ddd;text-align:left;">Description</th>
-            </tr>
-          </thead>
-          <tbody>${tableRows}</tbody>
-        </table>
-        <p style="margin-top:16px;font-weight:bold;">Total: ${totalHours.toFixed(2)} hours</p>
-      `;
-
       await transporter.sendMail({
         from: gmailUser,
         to: recipients,
-        subject: `Daily Work Log — ${date}`,
-        html,
+        subject: `Daily Work Log – ${formatDateShort(date)}`,
+        // Send both plain and HTML versions; plain-text wraps in <pre> to preserve spacing
+        text: plainBody,
+        html: `<pre style="font-family:monospace;font-size:14px;line-height:1.7;white-space:pre-wrap;max-width:700px;">${plainBody.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`,
       });
 
       result.emailSent = true;
     } catch (err: unknown) {
-      // Capture the error but don't abort — still try Basecamp
-      result.emailError = err instanceof Error ? err.message : "Unknown error";
+      result.emailError = err instanceof Error ? err.message : "Unknown email error";
     }
   }
 
-  // ── BASECAMP ───────────────────────────────────────────────────────
+  // ─── BASECAMP ──────────────────────────────────────────
   if (pushToBasecamp) {
     const token = process.env.BASECAMP_API_TOKEN;
     const userId = process.env.BASECAMP_USER_ID;
+    const jiraEmail = process.env.JIRA_USER_EMAIL;
 
-    // These are the active sprint todo list IDs from the original Python script.
-    // The settings page allows the user to override these via the DB.
+    // Sprint todo list IDs. The higher the ID number, the more recently created the list.
+    // We sort descending so we always find and log against the LATEST sprint first.
     const defaultTodoListIds = [
       "32108375", "32108374", "32100581", "32098764",
       "32092724", "32092723", "32084551", "32084085",
       "32077390", "32077389", "31853918"
     ];
+    const sortedListIds = [...defaultTodoListIds].sort((a, b) => parseInt(b) - parseInt(a));
 
     if (!token || !userId) {
       result.basecampErrors.push("Basecamp credentials not configured");
     } else {
-      // Basecamp Classic uses HTTP Basic Auth with the API token as username and "X" as password
       const auth = { username: token, password: "X" };
 
       /**
-       * Searches all active todo lists for a todo item whose title contains the ticket number.
-       * Returns the Basecamp todo ID if found, null otherwise.
-       * This mirrors the get_todo_id() function from the original Python script.
+       * Searches ALL sprint todo lists for a todo whose content contains the ticket number.
+       * Returns the todo from the LATEST sprint (highest list ID) to avoid double-logging.
+       *
+       * @param ticketNumber — e.g. "OMGXI-8770"
+       * @returns { listId, todoId } or null if not found in any list
        */
-      async function getTodoId(ticketNumber: string): Promise<string | null> {
-        for (const listId of defaultTodoListIds) {
+      async function findTodoInLatestSprint(ticketNumber: string): Promise<{ listId: string; todoId: string } | null> {
+        const matches: { listId: string; todoId: string }[] = [];
+
+        for (const listId of sortedListIds) {
           try {
             const url = `https://jintech.basecamphq.com/todo_lists/${listId}/todo_items.xml`;
             const r = await axios.get(url, { auth, responseType: "text" });
-            // Regex to extract todo-item id and content from the XML response
-            const matches = [...r.data.matchAll(/<todo-item>[\s\S]*?<id>(\d+)<\/id>[\s\S]*?<content>(.*?)<\/content>[\s\S]*?<\/todo-item>/g)];
-            for (const m of matches) {
-              if (m[2]?.includes(ticketNumber)) return m[1];
+            const allItems = [...r.data.matchAll(/<todo-item>[\s\S]*?<id>(\d+)<\/id>[\s\S]*?<content>(.*?)<\/content>[\s\S]*?<\/todo-item>/g)];
+
+            for (const m of allItems) {
+              if (m[2]?.includes(ticketNumber)) {
+                matches.push({ listId, todoId: m[1] });
+                break; // Only one match per list needed
+              }
             }
           } catch {
-            continue; // Skip lists that fail to load (e.g. network issues)
+            continue; // Skip lists that fail (network blip, empty list, etc.)
           }
         }
-        return null;
+
+        if (matches.length === 0) return null;
+
+        // Return the match from the highest-ID list (= latest sprint)
+        return matches.sort((a, b) => parseInt(b.listId) - parseInt(a.listId))[0];
       }
 
-      // Process each entry that hasn't been pushed to Basecamp yet
-      for (const entry of entries) {
-        if (entry.basecampSynced) continue; // Skip already-synced entries to avoid duplicates
+      /**
+       * Calls the Jira API to check whether the given ticket is assigned to the current user.
+       * Returns true if the assignee email matches JIRA_USER_EMAIL.
+       */
+      async function isMyJiraTicket(ticketKey: string): Promise<boolean> {
+        const baseUrl = process.env.JIRA_BASE_URL?.replace(/\/$/, "");
+        const email = process.env.JIRA_USER_EMAIL;
+        const jiraToken = process.env.JIRA_API_TOKEN;
+        if (!baseUrl || !email || !jiraToken) return false;
 
         try {
-          // Find the Basecamp todo that corresponds to this ticket
-          const todoId = await getTodoId(entry.ticketId);
-          if (!todoId) {
-            result.basecampErrors.push(`No Basecamp todo found for ${entry.ticketId}`);
-            continue;
+          const authHeader = Buffer.from(`${email}:${jiraToken}`).toString("base64");
+          const r = await axios.get(`${baseUrl}/rest/api/3/issue/${ticketKey}?fields=assignee`, {
+            headers: { Authorization: `Basic ${authHeader}`, Accept: "application/json" },
+          });
+          const assigneeEmail: string = r.data.fields?.assignee?.emailAddress || "";
+          return assigneeEmail.toLowerCase() === email.toLowerCase();
+        } catch {
+          return false;
+        }
+      }
+
+      /**
+       * Creates a new todo item in the latest sprint list.
+       * If assignToUser is true, assigns it to the configured Basecamp user.
+       * Returns the new todo ID on success, null on failure.
+       */
+      async function createTodoInLatestSprint(
+        content: string,
+        assignToUser: boolean
+      ): Promise<string | null> {
+        const latestListId = sortedListIds[0];
+        const responsibleParty = assignToUser
+          ? `<responsible-party-id>${userId}</responsible-party-id>`
+          : "";
+
+        const xmlBody = `<todo-item><content>${content}</content>${responsibleParty}</todo-item>`;
+
+        try {
+          const r = await axios.post(
+            `https://jintech.basecamphq.com/todo_lists/${latestListId}/todo_items.xml`,
+            xmlBody,
+            { auth, headers: { "Content-Type": "application/xml" } }
+          );
+
+          if (r.status === 201) {
+            const match = String(r.data).match(/<id type="integer">(\d+)<\/id>/);
+            return match ? match[1] : null;
           }
+          return null;
+        } catch {
+          return null;
+        }
+      }
 
-          // Build the XML payload expected by the Basecamp Classic time entries API
-          const xmlData = `<time-entry>
-            <date>${date}</date>
-            <hours>${entry.durationHours.toFixed(2)}</hours>
-            <description>${entry.description}</description>
-            <person-id>${userId}</person-id>
-          </time-entry>`;
+      /**
+       * Posts a time entry against a specific Basecamp todo item.
+       */
+      async function logTimeOnTodo(todoId: string, hours: number, description: string): Promise<boolean> {
+        const xmlData = `<time-entry>
+          <date>${date}</date>
+          <hours>${hours.toFixed(2)}</hours>
+          <description>${description}</description>
+          <person-id>${userId}</person-id>
+        </time-entry>`;
 
+        try {
           const r = await axios.post(
             `https://jintech.basecamphq.com/todo_items/${todoId}/time_entries.xml`,
             xmlData,
             { auth, headers: { "Content-Type": "application/xml" } }
           );
+          return r.status === 201;
+        } catch {
+          return false;
+        }
+      }
 
-          if (r.status === 201) {
-            // Mark as synced in our DB so we don't double-submit on retry
+      // Process each un-synced entry
+      for (const entry of entries) {
+        if (entry.basecampSynced) continue;
+
+        // Extract just the ticket number portion (e.g. "OMGXI-8770" from any format)
+        const ticketMatch = entry.ticketId.match(/[A-Z]+-\d+/);
+        if (!ticketMatch) {
+          result.basecampErrors.push(`Could not parse ticket number from: ${entry.ticketId}`);
+          continue;
+        }
+        const ticketNumber = ticketMatch[0];
+
+        try {
+          // Step 1: Search all sprint lists for the ticket, preferring the latest sprint
+          let todo = await findTodoInLatestSprint(ticketNumber);
+
+          if (!todo) {
+            // Step 2: Ticket not in any sprint list — check if it belongs to the user
+            const isOwn = await isMyJiraTicket(ticketNumber);
+
+            if (isOwn) {
+              // Create a new todo in the latest sprint and assign to ourselves
+              const todoContent = `${ticketNumber} - ${entry.description.slice(0, 150)}`;
+              const newTodoId = await createTodoInLatestSprint(todoContent, true);
+
+              if (newTodoId) {
+                todo = { listId: sortedListIds[0], todoId: newTodoId };
+                result.basecampErrors.push(
+                  `Created new todo for ${ticketNumber} in latest sprint (assigned to you)`
+                );
+              } else {
+                result.basecampErrors.push(`Failed to create todo for ${ticketNumber}`);
+                continue;
+              }
+            } else {
+              // Not the user's ticket and not in any sprint list — skip but record it
+              result.basecampSkipped.push(
+                `${ticketNumber}: not your ticket, no Basecamp entry — time not logged to Basecamp`
+              );
+              continue;
+            }
+          }
+
+          // Step 3: Log the time against the resolved todo item
+          const success = await logTimeOnTodo(todo.todoId, entry.durationHours, entry.description);
+
+          if (success) {
             await db.update(timeEntriesTable)
               .set({ basecampSynced: true })
               .where(eq(timeEntriesTable.id, entry.id));
             result.basecampPushed++;
           } else {
-            result.basecampErrors.push(`Failed for ${entry.ticketId}: HTTP ${r.status}`);
+            result.basecampErrors.push(`Time entry POST failed for ${ticketNumber}`);
           }
         } catch (err: unknown) {
-          result.basecampErrors.push(`Error for ${entry.ticketId}: ${err instanceof Error ? err.message : "unknown"}`);
+          result.basecampErrors.push(
+            `Error for ${ticketNumber}: ${err instanceof Error ? err.message : "unknown"}`
+          );
         }
       }
     }

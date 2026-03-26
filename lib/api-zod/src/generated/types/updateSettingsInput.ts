@@ -9,4 +9,6 @@
 export interface UpdateSettingsInput {
   basecampTodoListIds?: string[];
   emailRecipients?: string;
+  emailGreeting?: string;
+  emailSignature?: string;
 }
