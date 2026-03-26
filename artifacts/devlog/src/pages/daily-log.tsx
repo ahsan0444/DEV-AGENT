@@ -542,30 +542,51 @@ export default function DailyLog() {
                           <Skeleton className="h-14 w-full bg-white/5 rounded-lg" />
                         </div>
                       ) : myJiraTickets.length === 0 ? (
-                        <p className="text-xs text-center text-muted-foreground pt-8">No assigned tickets.</p>
+                        <p className="text-xs text-center text-muted-foreground pt-8">No active tickets assigned to you.</p>
                       ) : (
                         <div className="space-y-4">
-                          {(["In Progress", "To Do", "Done"] as const).map(cat => {
-                            const items = (groupedMyTickets[cat] || []).slice(0, 6);
-                            if (!items.length) return null;
-                            const dot = cat === "In Progress" ? "bg-amber-400" : cat === "Done" ? "bg-green-400" : "bg-blue-400";
-                            return (
-                              <div key={cat}>
-                                <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                                  <span className={`w-1.5 h-1.5 rounded-full ${dot}`} /> {cat}
-                                  <span className="ml-auto text-muted-foreground/50">{items.length}</span>
-                                </h4>
-                                <div className="space-y-1.5">
-                                  {items.map(ticket => (
-                                    <TicketCard
-                                      key={ticket.key}
-                                      ticket={ticket}
-                                      onClick={() => openNewEntry(ticket.key, ticket.summary)}
-                                    />
-                                  ))}
+                          {/* Group by actual status name — backend already excludes Done tickets.
+                              Sort: "In Progress" family first, then "In Review", then "To Do" etc. */}
+                          {Object.entries(
+                            myJiraTickets.reduce<Record<string, typeof myJiraTickets>>((acc, t) => {
+                              const s = t.status || "To Do";
+                              if (!acc[s]) acc[s] = [];
+                              acc[s].push(t);
+                              return acc;
+                            }, {})
+                          )
+                            .sort(([a], [b]) => {
+                              const rank = (s: string) =>
+                                s === "In Progress" ? 0
+                                : s.includes("Review") ? 1
+                                : s.includes("QA") || s.includes("Test") ? 2
+                                : s === "In Development" ? 3
+                                : 9;
+                              return rank(a) - rank(b);
+                            })
+                            .map(([statusName, items]) => {
+                              const dot =
+                                statusName === "In Progress" ? "bg-amber-400"
+                                : statusName.includes("Review") ? "bg-purple-400"
+                                : statusName.includes("QA") || statusName.includes("Test") ? "bg-cyan-400"
+                                : "bg-blue-400";
+                              return (
+                                <div key={statusName}>
+                                  <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${dot}`} /> {statusName}
+                                    <span className="ml-auto text-muted-foreground/50">{items.length}</span>
+                                  </h4>
+                                  <div className="space-y-1.5">
+                                    {items.slice(0, 8).map(ticket => (
+                                      <TicketCard
+                                        key={ticket.key}
+                                        ticket={ticket}
+                                        onClick={() => openNewEntry(ticket.key, ticket.summary)}
+                                      />
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                            );
+                              );
                           })}
                         </div>
                       )
