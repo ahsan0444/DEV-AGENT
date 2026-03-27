@@ -1,6 +1,6 @@
-# DevFlow — Mac Desktop Setup Guide
+# DevAgent — Mac Desktop Setup Guide
 
-This guide shows you how to run DevFlow as a native-feeling Mac desktop app so it sits in your Dock, has its own window (no browser chrome), and launches with a single click.
+This guide shows you how to run DevAgent as a native-feeling Mac desktop app so it sits in your Dock, has its own window (no browser chrome), and launches with a single click.
 
 ---
 
@@ -87,19 +87,19 @@ pnpm --filter @workspace/api-server run dev
 pnpm --filter @workspace/devlog run dev
 ```
 
-The app will be at: `http://localhost:<PORT>/devlog/`
+The app will be at: `http://localhost:<PORT>/`
 
 ---
 
 ## Step 5 — Wrap as a Mac desktop app
 
-Pick the method that suits you best. **Option A is the simplest**.
+Pick the method that suits you best. **Option A is the simplest**. Since DevAgent ships with a PWA manifest, Option B (Safari Add to Dock) works seamlessly with the correct icon and name.
 
 ---
 
 ### Option A — Chrome/Arc "Create Shortcut" (simplest, no install needed)
 
-1. Open DevFlow in **Google Chrome** or **Arc**
+1. Open DevAgent in **Google Chrome** or **Arc**
 2. Click the three-dot menu (⋮) → **Save and Share** → **Create Shortcut…** (Chrome) or **Open as App** (Arc)
 3. Check **"Open as window"** → click **Create**
 4. Find the new app in Launchpad, drag it to your Dock
@@ -108,12 +108,14 @@ The app now opens in its own window with no browser chrome, just like a native a
 
 ---
 
-### Option B — Safari "Add to Dock" (macOS Sonoma 14+ only)
+### Option B — Safari "Add to Dock" ⭐ Recommended (macOS Sonoma 14+ only)
 
-1. Open DevFlow in **Safari**
+DevAgent ships with a full PWA manifest and icon — this method gives you the proper DevAgent icon in your Dock.
+
+1. Open DevAgent in **Safari**
 2. Click **File** → **Add to Dock…**
-3. Name it "DevFlow" → click **Add**
-4. It now appears in your Dock as a standalone app
+3. Name it "DevAgent" → click **Add**
+4. It now appears in your Dock with the purple `>_` icon as a standalone app
 
 ---
 
@@ -129,18 +131,17 @@ npm install -g nativefier
 **Build the app:**
 ```bash
 nativefier \
-  --name "DevFlow" \
-  --icon ./devflow-icon.png \
+  --name "DevAgent" \
   --darwin-dark-mode-support \
   --single-instance \
-  "http://localhost:<PORT>/devlog/"
+  "http://localhost:<PORT>/"
 ```
 
-This creates a `DevFlow-darwin-arm64/` folder. Inside you'll find `DevFlow.app`.
+This creates a `DevAgent-darwin-arm64/` folder. Inside you'll find `DevAgent.app`.
 
 **Install it:**
 ```bash
-cp -r "DevFlow-darwin-arm64/DevFlow.app" /Applications/
+cp -r "DevAgent-darwin-arm64/DevAgent.app" /Applications/
 ```
 
 Open it from Launchpad or drag it to your Dock.
@@ -151,15 +152,15 @@ Open it from Launchpad or drag it to your Dock.
 
 ## Step 6 — Auto-start the servers on login (optional)
 
-If you want the API and frontend to start automatically when you log in to your Mac, use a `launchd` plist or just create a simple shell script.
+If you want the API and frontend to start automatically when you log in to your Mac, use a simple shell script.
 
 ### Simple shell script approach
 
-Create `start-devflow.sh` in your home folder:
+Create `start-devagent.sh` in your home folder:
 
 ```bash
 #!/bin/bash
-cd /path/to/devflow-repo
+cd /path/to/devagent-repo
 
 # Load env vars
 export $(grep -v '^#' .env | xargs)
@@ -174,16 +175,16 @@ pnpm --filter @workspace/devlog run dev &
 FRONTEND_PID=$!
 echo "Frontend started (PID $FRONTEND_PID)"
 
-echo "DevFlow is running. Open the app from your Dock."
+echo "DevAgent is running. Open the app from your Dock."
 wait
 ```
 
 Make it executable:
 ```bash
-chmod +x ~/start-devflow.sh
+chmod +x ~/start-devagent.sh
 ```
 
-Add it to **Login Items**: System Settings → General → Login Items → add `start-devflow.sh`.
+Add it to **Login Items**: System Settings → General → Login Items → add `start-devagent.sh`.
 
 ---
 

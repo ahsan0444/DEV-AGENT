@@ -1,0 +1,34 @@
+{
+  "name": "DevAgent",
+  "short_name": "DevAgent",
+  "description": "Developer worklog – log Jira time, sync Basecamp, dispatch daily reports",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#080814",
+  "theme_color": "#7c3aed",
+  "orientation": "landscape-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "categories": ["productivity", "utilities"],
+  "shortcuts": [
+    {
+      "name": "Today's Log",
+      "short_name": "Today",
+      "description": "Open today's time log",
+      "url": "/",
+      "icons": [{ "src": "/favicon.svg", "sizes": "any" }]
+    }
+  ]
+}

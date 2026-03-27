@@ -22,7 +22,7 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 artifacts-monorepo/
 ├── artifacts/
 │   ├── api-server/         # Express API server (all backend routes)
-│   └── devlog/             # React + Vite frontend (main app — "DevFlow")
+│   └── devlog/             # React + Vite frontend (main app — "DevAgent")
 ├── lib/
 │   ├── api-spec/           # OpenAPI spec + Orval codegen config
 │   ├── api-client-react/   # Generated React Query hooks

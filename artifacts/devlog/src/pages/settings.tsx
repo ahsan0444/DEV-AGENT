@@ -1,7 +1,7 @@
 /**
  * @file settings.tsx
  *
- * Settings page for configuring DevFlow preferences.
+ * Settings page for configuring DevAgent preferences.
  *
  * Displays two sections:
  *   1. Connected Accounts — read-only view of configured environment credentials

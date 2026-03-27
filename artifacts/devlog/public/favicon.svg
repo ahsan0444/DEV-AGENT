@@ -1,3 +1,88 @@
 <svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="180" height="180" rx="36" fill="#FF3C00"/>
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="180" y2="180" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#160d2e"/>
+      <stop offset="1" stop-color="#080814"/>
+    </linearGradient>
+    <radialGradient id="glowBg" cx="90" cy="90" r="80" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7c3aed" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#7c3aed" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="symbolGrad" x1="38" y1="50" x2="140" y2="130" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d8b4fe"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="softglow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background rounded rectangle -->
+  <rect width="180" height="180" rx="40" fill="url(#bgGrad)"/>
+  <!-- Radial purple glow -->
+  <rect width="180" height="180" rx="40" fill="url(#glowBg)"/>
+
+  <!-- Subtle inner border -->
+  <rect x="1" y="1" width="178" height="178" rx="39" stroke="#7c3aed" stroke-opacity="0.15" stroke-width="1.5" fill="none"/>
+
+  <!-- Circuit corner decorations — top-left -->
+  <circle cx="30" cy="30" r="2.5" fill="#a78bfa" opacity="0.55"/>
+  <line x1="30" y1="30" x2="52" y2="30" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <line x1="30" y1="30" x2="30" y2="52" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <circle cx="52" cy="30" r="1.8" fill="#7c3aed" opacity="0.35"/>
+
+  <!-- Circuit corner decorations — top-right -->
+  <circle cx="150" cy="30" r="2.5" fill="#a78bfa" opacity="0.55"/>
+  <line x1="150" y1="30" x2="128" y2="30" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <line x1="150" y1="30" x2="150" y2="52" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <circle cx="128" cy="30" r="1.8" fill="#7c3aed" opacity="0.35"/>
+
+  <!-- Circuit corner decorations — bottom-left -->
+  <circle cx="30" cy="150" r="2.5" fill="#a78bfa" opacity="0.55"/>
+  <line x1="30" y1="150" x2="52" y2="150" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <line x1="30" y1="150" x2="30" y2="128" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+
+  <!-- Circuit corner decorations — bottom-right -->
+  <circle cx="150" cy="150" r="2.5" fill="#a78bfa" opacity="0.55"/>
+  <line x1="150" y1="150" x2="128" y2="150" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+  <line x1="150" y1="150" x2="150" y2="128" stroke="#7c3aed" stroke-width="1.2" opacity="0.35" stroke-linecap="round"/>
+
+  <!-- Central glow blob behind the symbol -->
+  <ellipse cx="82" cy="90" rx="52" ry="45" fill="#7c3aed" opacity="0.07"/>
+
+  <!-- ">_" terminal prompt — the core symbol -->
+  <g filter="url(#glow)">
+    <!-- ">" chevron -->
+    <polyline
+      points="36,60 76,90 36,120"
+      stroke="url(#symbolGrad)"
+      stroke-width="13"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      fill="none"
+    />
+    <!-- "_" underscore cursor -->
+    <line
+      x1="90" y1="117"
+      x2="138" y2="117"
+      stroke="url(#symbolGrad)"
+      stroke-width="11"
+      stroke-linecap="round"
+    />
+  </g>
+
+  <!-- Blinking cursor dot (subtle) -->
+  <circle cx="144" cy="117" r="5" fill="#c4b5fd" opacity="0.6" filter="url(#softglow)"/>
 </svg>

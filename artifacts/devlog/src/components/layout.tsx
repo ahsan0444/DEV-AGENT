@@ -11,7 +11,7 @@
 
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { LayoutDashboard, Settings, Zap, Menu, X } from "lucide-react";
+import { LayoutDashboard, Settings, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 interface LayoutProps {
@@ -22,6 +22,40 @@ const NAV_ITEMS = [
   { href: "/", icon: LayoutDashboard, label: "Daily Log" },
   { href: "/settings", icon: Settings, label: "Settings" },
 ];
+
+/** DevAgent brand icon — the ">_" terminal prompt in SVG */
+function DevAgentIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 36 36"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={className}
+    >
+      <defs>
+        <linearGradient id="da-bg" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#160d2e"/>
+          <stop offset="1" stopColor="#080814"/>
+        </linearGradient>
+        <linearGradient id="da-sym" x1="4" y1="8" x2="32" y2="28" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#d8b4fe"/>
+          <stop offset="0.5" stopColor="#a78bfa"/>
+          <stop offset="1" stopColor="#6366f1"/>
+        </linearGradient>
+        <filter id="da-glow">
+          <feGaussianBlur stdDeviation="1" result="b"/>
+          <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <rect width="36" height="36" rx="8" fill="url(#da-bg)"/>
+      <rect x="0.5" y="0.5" width="35" height="35" rx="7.5" stroke="#7c3aed" strokeOpacity="0.2" strokeWidth="1" fill="none"/>
+      <g filter="url(#da-glow)">
+        <polyline points="7,11 15,18 7,25" stroke="url(#da-sym)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
+        <line x1="18" y1="24" x2="29" y2="24" stroke="url(#da-sym)" strokeWidth="2.5" strokeLinecap="round"/>
+      </g>
+    </svg>
+  );
+}
 
 export function Layout({ children }: LayoutProps) {
   const [location] = useLocation();
@@ -48,10 +82,12 @@ export function Layout({ children }: LayoutProps) {
         )}
       >
         {/* Brand header */}
-        <div className="h-14 flex items-center px-3 md:px-0 md:justify-center lg:px-5 lg:justify-start border-b border-white/5 shrink-0">
-          <div className="flex items-center gap-2 text-primary">
-            <Zap className="w-5 h-5 fill-current shrink-0" />
-            <span className="font-bold tracking-tight text-base text-white md:hidden lg:block">DevFlow</span>
+        <div className="h-14 flex items-center px-3 md:px-0 md:justify-center lg:px-4 lg:justify-start border-b border-white/5 shrink-0">
+          <div className="flex items-center gap-2.5">
+            <DevAgentIcon className="w-7 h-7 shrink-0" />
+            <span className="font-bold tracking-tight text-sm text-white md:hidden lg:block">
+              Dev<span className="text-primary">Agent</span>
+            </span>
           </div>
           <button
             className="ml-auto lg:hidden text-muted-foreground hover:text-white p-1"

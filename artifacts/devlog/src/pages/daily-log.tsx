@@ -1,7 +1,7 @@
 /**
  * @file daily-log.tsx
  *
- * The main Daily Log page — the heart of DevFlow.
+ * The main Daily Log page — the heart of DevAgent.
  *
  * Layout:
  *   Left pane  — time entries list with drag-to-reorder, date navigation, stats
@@ -17,7 +17,7 @@
  */
 
 import { useState, useEffect, useCallback } from "react";
-import { format, addDays, subDays } from "date-fns";
+import { format, addDays, subDays, isToday as dateFnsIsToday } from "date-fns";
 import { useDebounceValue } from "usehooks-ts";
 import { Layout } from "@/components/layout";
 import { EntryModal } from "@/components/entry-modal";
@@ -30,7 +30,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
   Send, GitCommit, Search, GripVertical, GitPullRequest, ChevronsRight,
-  Copy, Check, FastForward, PanelRightClose, PanelRightOpen
+  Copy, Check, FastForward, PanelRightClose, PanelRightOpen,
+  Flame, TrendingUp, Activity
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -184,6 +185,13 @@ export default function DailyLog() {
   // Copy-to-clipboard feedback
   const [copied, setCopied] = useState(false);
 
+  // Live clock — ticks every second
+  const [currentTime, setCurrentTime] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setCurrentTime(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
   // Data hooks
   const { entries, isLoading: entriesLoading, createEntry, updateEntry, deleteEntry, isCreating, isUpdating, submitDay, isSubmitting } =
     useEntriesHooks(dateStr);
@@ -212,6 +220,27 @@ export default function DailyLog() {
 
   // ── Derived state ────────────────────────────────────
   const totalHours = localEntries.reduce((s, e) => s + e.durationHours, 0);
+  const isViewingToday = dateFnsIsToday(currentDate);
+
+  /** 0–100 percent of the 8-hour workday */
+  const workdayProgress = Math.min((totalHours / 8) * 100, 100);
+
+  /**
+   * Status label shown in the header.
+   * When viewing today: compare hours logged to "expected" by this hour.
+   * A standard 9-to-5 = 8 hours starting at 09:00.
+   */
+  const workdayStatus: { label: string; color: string; Icon: typeof Activity } | null = (() => {
+    if (!isViewingToday || localEntries.length === 0) return null;
+    if (totalHours >= 8) return { label: "Crushing it!", color: "text-green-400", Icon: Flame };
+    const now = currentTime;
+    const hourOfDay = now.getHours() + now.getMinutes() / 60;
+    const expectedHours = Math.max(0, Math.min(8, hourOfDay - 9)); // 9am–5pm window
+    if (expectedHours <= 0) return null;
+    const ratio = totalHours / expectedHours;
+    if (ratio >= 0.9) return { label: "On track", color: "text-primary", Icon: TrendingUp };
+    return { label: "Behind", color: "text-amber-400", Icon: Activity };
+  })();
 
   /** Hours per unique ticket — shown in header summary */
   const hoursPerTicket = localEntries.reduce<Record<string, number>>((acc, e) => {
@@ -304,86 +333,181 @@ export default function DailyLog() {
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
           {/* ─ Header ─ */}
-          <header className="h-14 px-4 md:px-6 flex items-center justify-between border-b border-white/5 bg-black/20 backdrop-blur-md shrink-0 gap-2">
+          <header className="relative shrink-0 border-b border-white/5 bg-black/20 backdrop-blur-md">
+            <div className="h-14 px-4 md:px-5 flex items-center gap-3">
 
-            {/* Date navigator */}
-            <div className="flex items-center bg-black/40 border border-white/10 rounded-lg overflow-hidden shrink-0">
-              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-white rounded-none" onClick={prevDay}>
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-              <button
-                onClick={goToday}
-                className="px-3 flex items-center gap-1.5 hover:text-white transition-colors text-sm font-semibold tracking-tight"
-                title="Click to jump to today"
-              >
-                <Calendar className="w-3.5 h-3.5 text-primary" />
-                <span className="font-mono hidden sm:inline">{format(currentDate, "dd MMM yyyy")}</span>
-                <span className="font-mono sm:hidden">{format(currentDate, "dd/MM")}</span>
-              </button>
-              <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-white rounded-none" onClick={nextDay}>
-                <ChevronRight className="w-4 h-4" />
-              </Button>
-            </div>
-
-            {/* Right header actions */}
-            <div className="flex items-center gap-2">
-              {/* Per-ticket breakdown — compact pill row, hidden on very small screens */}
-              {Object.keys(hoursPerTicket).length > 0 && (
-                <div className="hidden md:flex items-center gap-1.5 overflow-x-auto max-w-xs">
-                  {Object.entries(hoursPerTicket).map(([ticket, hours]) => (
-                    <span key={ticket} className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-black/40 border border-white/10 text-muted-foreground whitespace-nowrap">
-                      {ticket} <span className="text-primary">{hours.toFixed(1)}h</span>
+              {/* ── LEFT: Date navigator ── */}
+              <div className="flex items-center bg-black/40 border border-white/10 rounded-lg overflow-hidden shrink-0">
+                <Button
+                  variant="ghost" size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-white rounded-none border-r border-white/5"
+                  onClick={prevDay}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </Button>
+                <button
+                  onClick={goToday}
+                  className="px-3 h-8 flex items-center gap-2 hover:bg-white/5 transition-colors group"
+                  title="Click to jump to today"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
+                  <span className="font-mono text-sm font-semibold tracking-tight hidden sm:block">
+                    {format(currentDate, "dd MMM yyyy")}
+                  </span>
+                  <span className="font-mono text-sm font-semibold sm:hidden">
+                    {format(currentDate, "dd/MM")}
+                  </span>
+                  {isViewingToday && (
+                    <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-green-500/15 border border-green-500/25 text-green-400 text-[9px] font-semibold uppercase tracking-wider hidden sm:flex">
+                      <span className="w-1 h-1 rounded-full bg-green-400 animate-pulse" />
+                      Today
                     </span>
-                  ))}
-                </div>
-              )}
-
-              {/* Total hours */}
-              <div className="px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary font-mono text-xs font-bold tracking-tight shrink-0">
-                {totalHours.toFixed(2)}h
+                  )}
+                </button>
+                <Button
+                  variant="ghost" size="icon"
+                  className="h-8 w-8 text-muted-foreground hover:text-white rounded-none border-l border-white/5"
+                  onClick={nextDay}
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </Button>
               </div>
 
-              {/* Copy log */}
-              {localEntries.length > 0 && (
+              {/* ── CENTER: Live clock + status (hidden on small screens) ── */}
+              <div className="hidden md:flex items-center gap-3 flex-1 justify-center">
+                {/* Live clock */}
+                <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-black/30 border border-white/8">
+                  <Clock className="w-3 h-3 text-muted-foreground/60" />
+                  <span className="font-mono text-xs text-muted-foreground tracking-widest tabular-nums">
+                    {format(currentTime, "HH:mm:ss")}
+                  </span>
+                </div>
+
+                {/* Workday progress — 8h target */}
+                <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-black/30 border border-white/8">
+                  <div className="w-20 h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-1000 ${
+                        workdayProgress >= 100
+                          ? "bg-gradient-to-r from-green-400 to-emerald-500"
+                          : workdayProgress >= 50
+                          ? "bg-gradient-to-r from-primary to-violet-400"
+                          : "bg-gradient-to-r from-primary/70 to-primary"
+                      }`}
+                      style={{ width: `${workdayProgress}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {totalHours.toFixed(1)}<span className="text-muted-foreground/50">/8h</span>
+                  </span>
+                </div>
+
+                {/* Status label */}
+                {workdayStatus && (
+                  <div className={`flex items-center gap-1 text-[10px] font-semibold ${workdayStatus.color}`}>
+                    <workdayStatus.Icon className="w-3 h-3" />
+                    {workdayStatus.label}
+                  </div>
+                )}
+              </div>
+
+              {/* ── RIGHT: Actions ── */}
+              <div className="flex items-center gap-1.5 ml-auto shrink-0">
+
+                {/* Total hours — bold pill */}
+                <div className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary/10 border border-primary/20 shrink-0">
+                  <span className="font-mono text-xs font-bold text-primary tabular-nums">{totalHours.toFixed(2)}</span>
+                  <span className="text-[10px] text-primary/60">h</span>
+                </div>
+
+                {/* Per-ticket pills — compact, only on wide screens */}
+                {Object.keys(hoursPerTicket).length > 0 && (
+                  <div className="hidden lg:flex items-center gap-1 overflow-hidden max-w-[200px]">
+                    {Object.entries(hoursPerTicket).slice(0, 3).map(([ticket, hours]) => (
+                      <span key={ticket} className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-black/40 border border-white/10 text-muted-foreground whitespace-nowrap">
+                        {ticket} <span className="text-primary">{hours.toFixed(1)}h</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {/* Divider */}
+                <div className="hidden sm:block w-px h-5 bg-white/10 mx-0.5" />
+
+                {/* Add Entry */}
                 <TooltipProvider delayDuration={200}>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-white" onClick={copyLogAsText}>
+                      <Button
+                        onClick={() => openNewEntry()}
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-white hover:bg-white/8"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="text-xs">New entry <kbd className="ml-1 px-1 py-0.5 rounded bg-white/10 font-mono text-[9px]">N</kbd></TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+
+                {/* Copy log */}
+                <TooltipProvider delayDuration={200}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost" size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-white hover:bg-white/8"
+                        onClick={copyLogAsText}
+                        disabled={localEntries.length === 0}
+                      >
                         {copied ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent className="text-xs">{copied ? "Copied!" : "Copy log as text"}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
-              )}
 
-              {/* Dispatch Day */}
-              <Button
-                onClick={() => setSubmitModalOpen(true)}
-                disabled={localEntries.length === 0}
-                className="bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/20 h-8 text-xs"
-              >
-                <Send className="w-3.5 h-3.5 mr-1.5" />
-                <span className="hidden sm:inline">Dispatch</span>
-              </Button>
+                {/* Dispatch Day */}
+                <Button
+                  onClick={() => setSubmitModalOpen(true)}
+                  disabled={localEntries.length === 0}
+                  className="bg-primary hover:bg-primary/90 text-white shadow-lg shadow-primary/25 h-8 px-3 text-xs font-semibold gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Dispatch</span>
+                </Button>
 
-              {/* Toggle right panel */}
-              <TooltipProvider delayDuration={200}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost" size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-white hidden md:flex"
-                      onClick={() => setRightPanelOpen(o => !o)}
-                    >
-                      {rightPanelOpen
-                        ? <PanelRightClose className="w-4 h-4" />
-                        : <PanelRightOpen className="w-4 h-4" />}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="text-xs">{rightPanelOpen ? "Hide panel" : "Show panel"}</TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+                {/* Toggle right panel */}
+                <TooltipProvider delayDuration={200}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost" size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-white hover:bg-white/8 hidden md:flex"
+                        onClick={() => setRightPanelOpen(o => !o)}
+                      >
+                        {rightPanelOpen
+                          ? <PanelRightClose className="w-4 h-4" />
+                          : <PanelRightOpen className="w-4 h-4" />}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="text-xs">{rightPanelOpen ? "Hide panel" : "Show panel"}</TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              </div>
+            </div>
+
+            {/* ── Progress bar — bottom of header (8h workday tracker) ── */}
+            <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/5">
+              <div
+                className={`h-full transition-all duration-1000 ease-out ${
+                  workdayProgress >= 100
+                    ? "bg-gradient-to-r from-green-400 to-emerald-500 shadow-[0_0_8px_rgba(74,222,128,0.5)]"
+                    : "bg-gradient-to-r from-primary/80 to-violet-400"
+                }`}
+                style={{ width: `${workdayProgress}%` }}
+              />
             </div>
           </header>
 
