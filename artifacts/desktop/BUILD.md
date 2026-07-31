@@ -99,6 +99,21 @@ and the app registers itself to launch at login, same as macOS).
 
 ---
 
+## Internal team distribution? Signing is optional
+
+If this app is only ever shared inside your own dev team (not public
+distribution), you can skip everything below. Unsigned just means each
+teammate clicks through a one-time OS warning on first launch:
+
+- **macOS**: right-click the `.app` → **Open** → **Open** (only needed once;
+  normal double-click works after that).
+- **Windows**: "Windows protected your PC" → **More info** → **Run anyway**.
+
+That's it — no cert, no cost, no waiting on Apple/CA verification. Only get a
+real cert (below) if you're distributing outside a trusted internal group,
+where a security warning on every fresh install would look wrong or get
+flagged by IT.
+
 ## Both platforms: no code signing configured yet
 
 Right now `pnpm run package:*` produces **unsigned** builds — they work, but:
