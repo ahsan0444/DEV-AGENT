@@ -64,12 +64,12 @@ export function useEntriesHooks(date: string) {
     }
   });
 
-  // Delete Entry Mutation
+  // Delete Entry Mutation — no built-in success toast; the caller (daily-log.tsx)
+  // shows one with an Undo action instead, since delete is otherwise irreversible.
   const deleteMutation = useDeleteEntry({
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
-        toast({ title: "Entry deleted" });
       },
       onError: (err: any) => {
         toast({ title: "Error", description: err.message || "Failed to delete entry", variant: "destructive" });
@@ -80,13 +80,26 @@ export function useEntriesHooks(date: string) {
   // Submit Day Mutation (Finalize entries for the day)
   const submitDayMutation = useSubmitDay({
     mutation: {
-      onSuccess: (data) => {
+      onSuccess: (data: any) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
-        let message = `Successfully processed ${data.totalEntries} entries.`;
-        if (data.emailSent) message += " Email sent.";
-        if (data.basecampPushed > 0) message += ` ${data.basecampPushed} pushed to Basecamp.`;
-        
-        toast({ title: "Day Submitted!", description: message });
+
+        // Show a separate destructive toast for email failures so they're never missed
+        if (data.emailError) {
+          toast({
+            title: "Email not sent",
+            description: data.emailError,
+            variant: "destructive",
+          });
+        }
+
+        // Show Basecamp-specific errors (skipped items are informational, not errors)
+        if (data.basecampErrors && data.basecampErrors.length > 0) {
+          toast({
+            title: "Basecamp issues",
+            description: data.basecampErrors.slice(0, 3).join(" · "),
+            variant: "destructive",
+          });
+        }
       },
       onError: (err: any) => {
         toast({ title: "Submission Failed", description: err.message || "Could not complete end-of-day actions.", variant: "destructive" });
@@ -98,13 +111,19 @@ export function useEntriesHooks(date: string) {
     entries: entriesQuery.data ?? EMPTY_ENTRIES,
     isLoading: entriesQuery.isLoading,
     isError: entriesQuery.isError,
-    createEntry: (data: CreateTimeEntryInput) => createMutation.mutate({ data }),
+    error: entriesQuery.error,
+    refetchEntries: entriesQuery.refetch,
+    // mutateAsync (not mutate) so callers — the entry modal in particular —
+    // can await the save, keep the form open, and show the failure inline
+    // instead of losing the user's input.
+    createEntry: (data: CreateTimeEntryInput) => createMutation.mutateAsync({ data }),
     isCreating: createMutation.isPending,
-    updateEntry: (id: number, data: UpdateTimeEntryInput) => updateMutation.mutate({ id, data }),
+    updateEntry: (id: number, data: UpdateTimeEntryInput) => updateMutation.mutateAsync({ id, data }),
     isUpdating: updateMutation.isPending,
-    deleteEntry: (id: number) => deleteMutation.mutate({ id }),
+    deleteEntry: (id: number) => deleteMutation.mutateAsync({ id }),
     isDeleting: deleteMutation.isPending,
-    submitDay: (data: SubmitDayInput) => submitDayMutation.mutate({ data }),
+    submitDay: (data: SubmitDayInput & { emailBody?: string; emailSubject?: string }) =>
+      submitDayMutation.mutate({ data: data as SubmitDayInput }),
     isSubmitting: submitDayMutation.isPending,
     submitResult: submitDayMutation.data
   };

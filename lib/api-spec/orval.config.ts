@@ -39,6 +39,12 @@ export default defineConfig({
         },
       },
     },
+    // Fixes a TanStack Query v5 typing mismatch in orval's react-query output —
+    // see scripts/patch-query-options.mjs for why. Absolute path: orval's hook
+    // CWD isn't guaranteed to be this config file's directory.
+    hooks: {
+      afterAllFilesWrite: `node ${path.resolve(apiClientReactSrc, "..", "scripts", "patch-query-options.mjs")}`,
+    },
   },
   zod: {
     input: {

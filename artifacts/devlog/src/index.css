@@ -1,4 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
@@ -48,75 +47,145 @@
   --color-sidebar-accent: hsl(var(--sidebar-accent));
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
 
-  --font-sans: 'Inter', sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
+  /* System font stack — no network font fetch on a Mac login-item app */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  
-  --shadow-mac: 0 20px 40px -15px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.15) inset;
-  --shadow-mac-sm: 0 10px 20px -10px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.1) inset;
+
+  --shadow-mac: var(--shadow-mac-value);
+  --shadow-mac-sm: var(--shadow-mac-sm-value);
 }
 
+/* ── Light theme (default) ─────────────────────────────────────────────────
+   Values extracted from the "DevAgent Professional" Stitch design system
+   (zinc + indigo-600) — not eyeballed. See docs/design/stitch/design-system.md. */
 :root {
-  --background: 220 20% 12%;
-  --foreground: 220 10% 92%;
+  color-scheme: light;
 
-  --card: 220 15% 17%;
-  --card-foreground: 220 10% 92%;
-  --card-border: 220 10% 25%;
+  --background: 0 0% 100%;
+  --foreground: 240 10% 4%;
 
-  --popover: 220 15% 17%;
-  --popover-foreground: 220 10% 92%;
-  --popover-border: 220 10% 25%;
+  --card: 0 0% 98%;
+  --card-foreground: 240 10% 4%;
+  --card-border: 240 6% 90%;
 
-  --primary: 245 60% 65%;
+  --popover: 0 0% 98%;
+  --popover-foreground: 240 10% 4%;
+  --popover-border: 240 6% 90%;
+
+  --primary: 243 75% 59%;
   --primary-foreground: 0 0% 100%;
-  --primary-border: 245 60% 60%;
+  --primary-border: 243 70% 50%;
 
-  --secondary: 220 15% 20%;
-  --secondary-foreground: 220 10% 92%;
-  --secondary-border: 220 10% 25%;
+  --secondary: 240 5% 96%;
+  --secondary-foreground: 240 10% 4%;
+  --secondary-border: 240 6% 90%;
 
-  --muted: 220 15% 20%;
-  --muted-foreground: 220 10% 55%;
-  --muted-border: 220 10% 25%;
+  --muted: 240 5% 96%;
+  --muted-foreground: 240 5% 34%;
+  --muted-border: 240 6% 85%;
 
-  --accent: 220 15% 20%;
-  --accent-foreground: 220 10% 92%;
-  --accent-border: 220 10% 25%;
+  --accent: 240 5% 93%;
+  --accent-foreground: 240 10% 4%;
+  --accent-border: 240 6% 85%;
 
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 98%;
-  --destructive-border: 0 84% 50%;
+  --destructive: 0 72% 42%;
+  --destructive-foreground: 0 0% 100%;
+  --destructive-border: 0 72% 36%;
 
-  --border: 220 10% 25%;
-  --input: 220 15% 20%;
-  --ring: 245 60% 65%;
+  --border: 240 6% 90%;
+  --input: 240 5% 96%;
+  --ring: 243 75% 59%;
 
-  --sidebar: 222 20% 10%;
-  --sidebar-foreground: 220 10% 92%;
-  --sidebar-border: 220 10% 25%;
-  --sidebar-primary: 245 60% 65%;
+  --sidebar: 0 0% 100%;
+  --sidebar-foreground: 240 10% 4%;
+  --sidebar-border: 240 6% 90%;
+  --sidebar-primary: 243 75% 59%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 220 15% 20%;
-  --sidebar-accent-foreground: 220 10% 92%;
+  --sidebar-accent: 240 5% 93%;
+  --sidebar-accent-foreground: 240 10% 4%;
+
+  --radius: 0.5rem;
+  --elevate-1: rgba(0, 0, 0, 0.04);
+  --elevate-2: rgba(0, 0, 0, 0.08);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.6);
+  --shadow-mac-value: 0 20px 40px -15px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06) inset;
+  --shadow-mac-sm-value: 0 10px 20px -10px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.05) inset;
+}
+
+/* ── Dark theme ─────────────────────────────────────────────────────────
+   Values extracted from the rendered "DevAgent Professional" Stitch mocks
+   (obsidian #131315 surfaces, #27272a borders, #494bd6 indigo primary,
+   #18181b sidebar-active) — not eyeballed. Cards/sidebar sit at the *same*
+   lightness as the page — separation comes from --border, not a filled card
+   color. See docs/design/stitch/design-system.md for the source tokens. */
+.dark {
+  color-scheme: dark;
+
+  --background: 240 5% 8%;
+  --foreground: 315 7% 89%;
+
+  --card: 240 5% 8%;
+  --card-foreground: 315 7% 89%;
+  --card-border: 240 4% 16%;
+
+  --popover: 240 5% 8%;
+  --popover-foreground: 315 7% 89%;
+  --popover-border: 240 4% 16%;
+
+  --primary: 239 63% 56%;
+  --primary-foreground: 0 0% 100%;
+  --primary-border: 239 49% 47%;
+
+  --secondary: 270 4% 11%;
+  --secondary-foreground: 315 7% 89%;
+  --secondary-border: 240 4% 18%;
+
+  --muted: 270 4% 11%;
+  --muted-foreground: 250 19% 81%;
+  --muted-border: 240 4% 18%;
+
+  --accent: 240 6% 10%;
+  --accent-foreground: 315 7% 89%;
+  --accent-border: 240 5% 20%;
+
+  --destructive: 0 72% 52%;
+  --destructive-foreground: 0 0% 100%;
+  --destructive-border: 0 72% 44%;
+
+  --border: 240 4% 16%;
+  --input: 270 4% 11%;
+  --ring: 239 63% 56%;
+
+  --sidebar: 240 5% 8%;
+  --sidebar-foreground: 315 7% 89%;
+  --sidebar-border: 240 4% 16%;
+  --sidebar-primary: 239 63% 56%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 240 6% 10%;
+  --sidebar-accent-foreground: 315 7% 89%;
 
   --radius: 0.5rem;
   --elevate-1: rgba(255, 255, 255, 0.05);
   --elevate-2: rgba(255, 255, 255, 0.1);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-highlight: rgba(255, 255, 255, 0.15);
+  --shadow-mac-value: 0 20px 40px -15px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1) inset;
+  --shadow-mac-sm-value: 0 10px 20px -10px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
 }
 
 @layer base {
   * {
     @apply border-border;
   }
-  
+
   html {
     @apply bg-background text-foreground antialiased;
-    color-scheme: dark;
   }
 
   body {
@@ -144,14 +213,40 @@
 
 @layer utilities {
   .glass-panel {
-    @apply bg-card/60 backdrop-blur-xl border border-white/10 shadow-mac;
+    @apply bg-card/60 backdrop-blur-xl shadow-mac;
+    border: 1px solid var(--glass-border);
   }
-  
+
   .glass-sidebar {
-    @apply bg-sidebar/80 backdrop-blur-xl border-r border-white/5;
+    @apply bg-sidebar/80 backdrop-blur-xl;
+    border-right: 1px solid var(--glass-border);
   }
 
   .interactive-item {
-    @apply transition-all duration-200 ease-out hover:bg-white/5 active:scale-[0.98] cursor-pointer;
+    @apply transition-all duration-200 ease-out hover:bg-accent/40 active:scale-[0.98] cursor-pointer;
+  }
+
+  /* GPU-cheap hover feedback (transform + shadow only) for cards that represent
+     a real, clickable/hoverable unit — entry rows, service cards, summary tiles. */
+  .hover-lift {
+    transition: transform 150ms cubic-bezier(0.215, 0.61, 0.355, 1), box-shadow 150ms ease-out, border-color 150ms ease-out;
+  }
+  .hover-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.25);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hover-lift:hover {
+      transform: none;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -8,13 +8,19 @@
 
 export interface AppSettings {
   basecampTodoListIds: string[];
+  /** Non-sprint Basecamp lists (e.g. Team Training) that are never pruned */
+  basecampPermanentListIds?: string[];
   emailRecipients: string;
+  /** Comma-separated CC email addresses */
+  emailCc?: string;
   /** Opening line of the daily log email (e.g. "AOA Sir,") */
   emailGreeting?: string;
   /** Multi-line closing signature block */
   emailSignature?: string;
-  gmailUser: string;
-  jiraBaseUrl: string;
-  jiraUserEmail: string;
-  bitbucketUsername: string;
+  /** Workday start time, HH:MM */
+  workdayStart: string;
+  /** Workday end time, HH:MM */
+  workdayEnd: string;
+  /** Target logged hours per day */
+  targetHoursPerDay: number;
 }

@@ -8,37 +8,36 @@
  *   - Accepts `continuedFromTime` to chain entries (start = last entry's end)
  *   - Quick duration buttons: +30m, +1h, +2h for fast end-time adjustment
  *   - Accepts `prefilledTicket` and `prefilledDesc` from integration panel clicks
+ *   - Ticket autocomplete: typing 3+ chars queries Jira; empty focus shows Recent
+ *   - AI description enhancer: sparkles button expands short descriptions via Groq
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import type { TimeEntry, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
-import { Clock, Tag, Plus } from "lucide-react";
+import { Clock, Tag, Plus, Sparkles, Loader2 } from "lucide-react";
+import { useSearchJiraTickets, useGetRecentTickets } from "@workspace/api-client-react/src/generated/api";
+import { useDebounce } from "@/hooks/use-debounce";
 
 interface EntryModalProps {
   isOpen: boolean;
   onClose: () => void;
   date: string;
-  /** When editing an existing entry, pass it here. */
   initialData?: TimeEntry | null;
-  /** Pre-fill the ticket ID field (e.g. from a Jira panel click). */
   prefilledTicket?: string;
-  /** Pre-fill the description field (e.g. from a Jira or Bitbucket panel click). */
   prefilledDesc?: string;
-  /**
-   * When provided, the start time field is pre-filled with this value.
-   * Used for the "Continue last entry" feature — pass the end time of the previous entry.
-   */
   continuedFromTime?: string;
   onSave: (data: CreateTimeEntryInput | UpdateTimeEntryInput) => void;
   isSaving: boolean;
+  /** Set when the last save attempt failed — shown inline, form stays as typed. */
+  error?: string | null;
 }
 
-/** Adds `minutesToAdd` minutes to a HH:MM string. Returns the new HH:MM string. */
+/** Adds `minutesToAdd` minutes to a HH:MM string. */
 function addMinutes(time: string, minutesToAdd: number): string {
   const [h, m] = time.split(":").map(Number);
   const total = h * 60 + m + minutesToAdd;
@@ -57,63 +56,168 @@ export function EntryModal({
   continuedFromTime,
   onSave,
   isSaving,
+  error,
 }: EntryModalProps) {
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
   const [ticketId, setTicketId] = useState("");
   const [description, setDescription] = useState("");
 
-  // Reset or initialize form data whenever the modal opens or props change
+  // Autocomplete state
+  const [ticketFocused, setTicketFocused] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+  const ticketRef = useRef<HTMLDivElement>(null);
+
+  // Description enhancer
+  const [isEnhancing, setIsEnhancing] = useState(false);
+  const [enhancedOnce, setEnhancedOnce] = useState(false);
+
+  const debouncedTicket = useDebounce(ticketId, 400);
+  // True during the 400ms debounce window itself, before the request even fires —
+  // without this, typing shows nothing happening for 400ms, then a sudden jump.
+  const isDebouncePending = ticketId !== debouncedTicket;
+
+  // Jira search — enabled when ticket field has 3+ chars
+  const { data: searchResults, isFetching: isSearchFetching } = useSearchJiraTickets(
+    { query: debouncedTicket },
+    { query: { enabled: debouncedTicket.length >= 3 && ticketFocused } }
+  );
+
+  // Recent tickets — loaded once when modal opens
+  const { data: recentData } = useGetRecentTickets({
+    query: { enabled: isOpen }
+  });
+
+  const recentTickets = recentData?.tickets ?? [];
+  const isSearchMode = debouncedTicket.length >= 3;
+  // Covers both "waiting out the debounce" and "request in flight" — previously
+  // neither was shown, so the dropdown displayed stale "Recent" results the whole
+  // time you were typing a search, which read as laggy/wrong rather than loading.
+  const isSearching = isSearchMode && (isDebouncePending || isSearchFetching);
+
+  // Determine dropdown content
+  const dropdownItems: Array<{ key: string; summary?: string; isRecent?: boolean }> = isSearchMode
+    ? (searchResults ?? []).slice(0, 8).map(t => ({ key: t.key, summary: t.summary }))
+    : recentTickets.slice(0, 6).map(k => ({ key: k, isRecent: true }));
+
+  // Computed directly from render-time state — this used to be mirrored into its
+  // own `showDropdown` state via an effect, which added a full extra render (and
+  // therefore a visible frame of lag) to every keystroke and focus change.
+  const dropdownOpen = ticketFocused && (isSearching || dropdownItems.length > 0);
+
+  // Keep the keyboard-highlighted row in range as the result set changes.
+  useEffect(() => {
+    setHighlightedIndex(-1);
+  }, [debouncedTicket, ticketFocused]);
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (ticketRef.current && !ticketRef.current.contains(e.target as Node)) {
+        setTicketFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  // Reset / init form when modal opens or props change
   useEffect(() => {
     if (!isOpen) return;
+    setEnhancedOnce(false);
 
     if (initialData) {
-      // Editing mode — load existing entry data
       setStartTime(initialData.startTime);
       setEndTime(initialData.endTime);
       setTicketId(initialData.ticketId);
       setDescription(initialData.description);
     } else {
-      // New entry mode — determine the starting time
       let st: string;
-
       if (continuedFromTime) {
-        // "Continue" mode: start exactly where the last entry ended
         st = continuedFromTime;
       } else {
-        // Default: current time rounded down to nearest 15 min
         const now = new Date();
         const mins = Math.floor(now.getMinutes() / 15) * 15;
         now.setMinutes(mins, 0, 0);
         st = now.toTimeString().slice(0, 5);
       }
-
       setStartTime(st);
-      setEndTime(addMinutes(st, 60)); // Default 1 hour duration
+      setEndTime(addMinutes(st, 60));
       setTicketId(prefilledTicket || "");
       setDescription(prefilledDesc || "");
     }
   }, [isOpen, initialData, prefilledTicket, prefilledDesc, continuedFromTime]);
 
-  /** Adjusts end time by adding the given number of minutes to the current start time. */
-  const applyQuickDuration = (minutes: number) => {
-    setEndTime(addMinutes(startTime, minutes));
+  const applyQuickDuration = (minutes: number) => setEndTime(addMinutes(startTime, minutes));
+
+  const selectDropdownItem = (item: typeof dropdownItems[0]) => {
+    setTicketId(item.key);
+    if (item.summary && !initialData) {
+      setDescription(item.summary);
+    }
+    setTicketFocused(false);
   };
+
+  const handleTicketKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!dropdownOpen || dropdownItems.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlightedIndex(i => Math.min(i + 1, dropdownItems.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlightedIndex(i => Math.max(i - 1, 0));
+    } else if (e.key === "Enter" && highlightedIndex >= 0) {
+      e.preventDefault();
+      selectDropdownItem(dropdownItems[highlightedIndex]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setTicketFocused(false);
+    }
+  };
+
+  const enhanceDescription = async () => {
+    if (!description.trim() || isEnhancing) return;
+    setIsEnhancing(true);
+    try {
+      const r = await fetch("/api/entries/enhance-description", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticketId, description }),
+      });
+      const data = await r.json();
+      if (data.enhanced && data.aiEnhanced) {
+        setDescription(data.enhanced);
+        setEnhancedOnce(true);
+      }
+    } catch { /* silently ignore */ } finally {
+      setIsEnhancing(false);
+    }
+  };
+
+  // Positive when end is after start — used for both the preview and to block invalid submits.
+  const durationMinutes = (() => {
+    if (!startTime || !endTime) return null;
+    const [sh, sm] = startTime.split(":").map(Number);
+    const [eh, em] = endTime.split(":").map(Number);
+    return eh * 60 + em - (sh * 60 + sm);
+  })();
+  const hasInvalidDuration = durationMinutes !== null && durationMinutes <= 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!startTime || !endTime || !ticketId || !description) return;
+    if (!startTime || !endTime || !ticketId || !description || hasInvalidDuration) return;
     onSave({ date, startTime, endTime, ticketId, description });
   };
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-[500px] glass-panel bg-black/80 border-white/10 text-foreground">
-        <DialogHeader>
-          <DialogTitle className="text-xl font-bold tracking-tight">
+      <DialogContent className="sm:max-w-2xl p-0 gap-0 bg-card border-border text-foreground overflow-hidden flex flex-col max-h-[90vh]">
+        <DialogHeader className="px-6 py-4 border-b border-border space-y-0.5">
+          <DialogTitle className="text-lg font-bold tracking-tight">
             {initialData ? "Edit Time Entry" : continuedFromTime ? "Continue from Last" : "Log Work"}
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground text-sm">
+          <DialogDescription className="text-muted-foreground text-xs">
             {initialData
               ? "Update your logged time."
               : continuedFromTime
@@ -122,7 +226,8 @@ export function EntryModal({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-5 mt-4">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5">
           {/* Time row */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
@@ -134,7 +239,7 @@ export function EntryModal({
                   required
                   value={startTime}
                   onChange={e => setStartTime(e.target.value)}
-                  className="pl-9 bg-black/50 border-white/10 focus-visible:ring-primary/50 font-mono"
+                  className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono"
                 />
               </div>
             </div>
@@ -147,13 +252,13 @@ export function EntryModal({
                   required
                   value={endTime}
                   onChange={e => setEndTime(e.target.value)}
-                  className="pl-9 bg-black/50 border-white/10 focus-visible:ring-primary/50 font-mono"
+                  className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono"
                 />
               </div>
             </div>
           </div>
 
-          {/* Quick duration chips — tap to auto-set end time */}
+          {/* Quick duration chips */}
           {!initialData && (
             <div className="flex items-center gap-2">
               <span className="text-[10px] text-muted-foreground uppercase tracking-wider">Quick:</span>
@@ -162,7 +267,7 @@ export function EntryModal({
                   key={m}
                   type="button"
                   onClick={() => applyQuickDuration(m)}
-                  className="text-[10px] px-2 py-0.5 rounded-full border border-white/10 bg-white/5 hover:bg-white/10 text-muted-foreground hover:text-white transition-colors font-mono"
+                  className="text-[10px] px-2 py-0.5 rounded-full border border-border bg-muted/30 hover:bg-accent/40 text-muted-foreground hover:text-foreground transition-colors font-mono"
                 >
                   {m < 60 ? `${m}m` : `${m / 60}h`}
                 </button>
@@ -177,58 +282,129 @@ export function EntryModal({
             </div>
           )}
 
-          {/* Ticket ID */}
+          {/* Ticket ID with autocomplete */}
           <div className="space-y-1.5">
             <Label className="text-xs uppercase tracking-wider text-muted-foreground">Ticket ID</Label>
-            <div className="relative">
-              <Tag className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <div className="relative" ref={ticketRef}>
+              <Tag className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground z-10" />
               <Input
                 placeholder="e.g. OMGXI-8771"
                 required
                 value={ticketId}
                 onChange={e => setTicketId(e.target.value.toUpperCase())}
-                className="pl-9 bg-black/50 border-white/10 focus-visible:ring-primary/50 font-mono uppercase"
+                onFocus={() => setTicketFocused(true)}
+                onKeyDown={handleTicketKeyDown}
+                className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono uppercase"
+                autoComplete="off"
+                role="combobox"
+                aria-expanded={dropdownOpen}
+                aria-controls="ticket-dropdown-list"
+                aria-activedescendant={highlightedIndex >= 0 ? `ticket-option-${highlightedIndex}` : undefined}
               />
+              {dropdownOpen && (
+                <div
+                  id="ticket-dropdown-list"
+                  role="listbox"
+                  className="absolute top-full left-0 right-0 z-50 mt-1 rounded-lg border border-border bg-popover shadow-2xl overflow-hidden"
+                >
+                  {!isSearchMode && (
+                    <div className="px-3 py-1.5 text-[10px] text-muted-foreground/60 uppercase tracking-wider border-b border-border">
+                      Recent
+                    </div>
+                  )}
+                  {isSearching ? (
+                    <div className="px-3 py-3 flex items-center gap-2 text-xs text-muted-foreground">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching Jira…
+                    </div>
+                  ) : dropdownItems.length === 0 ? (
+                    <div className="px-3 py-3 text-xs text-muted-foreground">
+                      No ticket matches "{debouncedTicket}" — you can still use it as typed.
+                    </div>
+                  ) : (
+                    dropdownItems.map((item, i) => (
+                      <button
+                        key={item.key}
+                        id={`ticket-option-${i}`}
+                        role="option"
+                        aria-selected={i === highlightedIndex}
+                        type="button"
+                        onMouseEnter={() => setHighlightedIndex(i)}
+                        onMouseDown={e => { e.preventDefault(); selectDropdownItem(item); }}
+                        className={`w-full px-3 py-2 text-left transition-colors flex items-start gap-2 ${
+                          i === highlightedIndex ? "bg-accent/50" : "hover:bg-accent/40"
+                        }`}
+                      >
+                        <span className="font-mono text-xs text-primary shrink-0 mt-0.5">{item.key}</span>
+                        {item.summary && (
+                          <span className="text-xs text-muted-foreground truncate">{item.summary}</span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Description */}
+          {/* Description with AI enhancer */}
           <div className="space-y-1.5">
-            <Label className="text-xs uppercase tracking-wider text-muted-foreground">Description</Label>
+            <div className="flex items-center justify-between">
+              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Description</Label>
+              <button
+                type="button"
+                onClick={enhanceDescription}
+                disabled={isEnhancing || !description.trim()}
+                title={!description.trim() ? "Type a description first" : enhancedOnce ? "Enhance again" : "Expand with AI"}
+                className="flex items-center gap-1.5 text-xs font-medium text-amber-600 hover:text-amber-700 hover:underline dark:text-amber-400/80 dark:hover:text-amber-400 transition-colors disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:no-underline"
+              >
+                {isEnhancing ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {isEnhancing ? "Enhancing…" : "AI Expand"}
+              </button>
+            </div>
             <Textarea
               placeholder="What did you work on?"
               required
               rows={3}
               value={description}
               onChange={e => setDescription(e.target.value)}
-              className="bg-black/50 border-white/10 focus-visible:ring-primary/50 resize-none text-sm"
+              className="bg-muted border-border focus-visible:ring-primary/50 resize-none text-sm"
             />
           </div>
 
-          {/* Duration preview — live calculated */}
+          {/* Duration preview / validation */}
           {startTime && endTime && (
-            <div className="text-xs text-muted-foreground font-mono text-right">
-              Duration:{" "}
-              <span className="text-primary font-semibold">
-                {(() => {
-                  const [sh, sm] = startTime.split(":").map(Number);
-                  const [eh, em] = endTime.split(":").map(Number);
-                  const mins = eh * 60 + em - (sh * 60 + sm);
-                  if (mins <= 0) return "—";
-                  return `${(mins / 60).toFixed(2)}h`;
-                })()}
-              </span>
-            </div>
+            hasInvalidDuration ? (
+              <p className="text-xs text-destructive text-right">Start must be before end.</p>
+            ) : (
+              <div className="text-xs text-muted-foreground font-mono text-right">
+                Duration:{" "}
+                <span className="text-primary font-semibold">
+                  {(durationMinutes! / 60).toFixed(2)}h
+                </span>
+              </div>
+            )
           )}
 
+          {/* Save error — form stays open and filled in so nothing typed is lost */}
+          {error && (
+            <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+              <span>{error}</span>
+            </div>
+          )}
+        </div>
+
           {/* Actions */}
-          <div className="pt-2 flex justify-end gap-3 border-t border-white/10">
-            <Button type="button" variant="outline" onClick={onClose} className="bg-transparent border-white/10 hover:bg-white/5">
+          <div className="shrink-0 px-6 py-4 border-t border-border flex justify-end gap-3">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isSaving} className="bg-transparent border-border hover:bg-muted">
               Cancel
             </Button>
-            <Button type="submit" disabled={isSaving} className="bg-primary hover:bg-primary/90 shadow-lg shadow-primary/25 gap-1.5">
+            <Button type="submit" disabled={isSaving || hasInvalidDuration} className="bg-primary hover:bg-primary-border shadow-lg shadow-primary/25 gap-1.5">
               <Plus className="w-4 h-4" />
-              {isSaving ? "Saving..." : initialData ? "Save Changes" : "Log Time"}
+              {isSaving ? "Saving..." : error ? "Try again" : initialData ? "Save Changes" : "Log Time"}
             </Button>
           </div>
         </form>

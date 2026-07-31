@@ -17,23 +17,46 @@ import type {
 } from "@tanstack/react-query";
 
 import type {
+  AnalyticsResult,
   AppSettings,
+  BasecampCompareParams,
+  BasecampCompareResult,
+  BasecampPullInput,
   BasecampTodoList,
   BitbucketCommit,
-  BitbucketPR,
+  BitbucketPRsResponse,
+  BulkImportInput,
+  BulkImportResult,
+  BulkParseEntriesBody,
+  BulkParseResult,
   CreateTimeEntryInput,
   DeleteResult,
+  EnhanceDescriptionInput,
+  EnhanceDescriptionResult,
+  GenerateStandupBody,
+  GenerateWeeklySummaryBody,
+  GetAnalyticsParams,
   GetBitbucketCommitsParams,
   HealthStatus,
   JiraTicket,
   JiraTicketDetail,
+  JiraTransitionsResponse,
   ListEntriesParams,
+  RecentTicketsResponse,
+  SaveServiceCredentialsInput,
   SearchJiraTicketsParams,
+  ServicesStatusResponse,
+  StandupResult,
   SubmitDayInput,
   SubmitDayResult,
+  TestConnectionResult,
   TimeEntry,
+  TransitionJiraIssueBody,
   UpdateSettingsInput,
   UpdateTimeEntryInput,
+  ValidateDayBody,
+  ValidateDayResult,
+  WeeklySummaryResult,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -69,10 +92,8 @@ export const getHealthCheckQueryOptions = <
   TData = Awaited<ReturnType<typeof healthCheck>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof healthCheck>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }) => {
@@ -104,10 +125,8 @@ export function useHealthCheck<
   TData = Awaited<ReturnType<typeof healthCheck>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof healthCheck>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof healthCheck>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
@@ -159,10 +178,8 @@ export const getListEntriesQueryOptions = <
 >(
   params?: ListEntriesParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof listEntries>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listEntries>>, TError, TData>
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -197,10 +214,8 @@ export function useListEntries<
 >(
   params?: ListEntriesParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof listEntries>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof listEntries>>, TError, TData>
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -472,6 +487,781 @@ export const useDeleteEntry = <
 };
 
 /**
+ * @summary Get last 10 distinct ticket IDs used in the past 7 days
+ */
+export const getGetRecentTicketsUrl = () => {
+  return `/api/entries/recent-tickets`;
+};
+
+export const getRecentTickets = async (
+  options?: RequestInit,
+): Promise<RecentTicketsResponse> => {
+  return customFetch<RecentTicketsResponse>(getGetRecentTicketsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetRecentTicketsQueryKey = () => {
+  return [`/api/entries/recent-tickets`] as const;
+};
+
+export const getGetRecentTicketsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getRecentTickets>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getRecentTickets>>, TError, TData>
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetRecentTicketsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getRecentTickets>>
+  > = ({ signal }) => getRecentTickets({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getRecentTickets>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetRecentTicketsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getRecentTickets>>
+>;
+export type GetRecentTicketsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get last 10 distinct ticket IDs used in the past 7 days
+ */
+
+export function useGetRecentTickets<
+  TData = Awaited<ReturnType<typeof getRecentTickets>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getRecentTickets>>, TError, TData>
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetRecentTicketsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary AI-enhance a short description into a professional one-liner
+ */
+export const getEnhanceDescriptionUrl = () => {
+  return `/api/entries/enhance-description`;
+};
+
+export const enhanceDescription = async (
+  enhanceDescriptionInput: EnhanceDescriptionInput,
+  options?: RequestInit,
+): Promise<EnhanceDescriptionResult> => {
+  return customFetch<EnhanceDescriptionResult>(getEnhanceDescriptionUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(enhanceDescriptionInput),
+  });
+};
+
+export const getEnhanceDescriptionMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof enhanceDescription>>,
+    TError,
+    { data: BodyType<EnhanceDescriptionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof enhanceDescription>>,
+  TError,
+  { data: BodyType<EnhanceDescriptionInput> },
+  TContext
+> => {
+  const mutationKey = ["enhanceDescription"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof enhanceDescription>>,
+    { data: BodyType<EnhanceDescriptionInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return enhanceDescription(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type EnhanceDescriptionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof enhanceDescription>>
+>;
+export type EnhanceDescriptionMutationBody = BodyType<EnhanceDescriptionInput>;
+export type EnhanceDescriptionMutationError = ErrorType<unknown>;
+
+/**
+ * @summary AI-enhance a short description into a professional one-liner
+ */
+export const useEnhanceDescription = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof enhanceDescription>>,
+    TError,
+    { data: BodyType<EnhanceDescriptionInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof enhanceDescription>>,
+  TError,
+  { data: BodyType<EnhanceDescriptionInput> },
+  TContext
+> => {
+  return useMutation(getEnhanceDescriptionMutationOptions(options));
+};
+
+/**
+ * @summary Generate a standup update from yesterday and today's entries
+ */
+export const getGenerateStandupUrl = () => {
+  return `/api/entries/standup`;
+};
+
+export const generateStandup = async (
+  generateStandupBody: GenerateStandupBody,
+  options?: RequestInit,
+): Promise<StandupResult> => {
+  return customFetch<StandupResult>(getGenerateStandupUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(generateStandupBody),
+  });
+};
+
+export const getGenerateStandupMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateStandup>>,
+    TError,
+    { data: BodyType<GenerateStandupBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof generateStandup>>,
+  TError,
+  { data: BodyType<GenerateStandupBody> },
+  TContext
+> => {
+  const mutationKey = ["generateStandup"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof generateStandup>>,
+    { data: BodyType<GenerateStandupBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return generateStandup(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GenerateStandupMutationResult = NonNullable<
+  Awaited<ReturnType<typeof generateStandup>>
+>;
+export type GenerateStandupMutationBody = BodyType<GenerateStandupBody>;
+export type GenerateStandupMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Generate a standup update from yesterday and today's entries
+ */
+export const useGenerateStandup = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateStandup>>,
+    TError,
+    { data: BodyType<GenerateStandupBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof generateStandup>>,
+  TError,
+  { data: BodyType<GenerateStandupBody> },
+  TContext
+> => {
+  return useMutation(getGenerateStandupMutationOptions(options));
+};
+
+/**
+ * @summary Generate a weekly work summary for the week containing a given date
+ */
+export const getGenerateWeeklySummaryUrl = () => {
+  return `/api/entries/weekly-summary`;
+};
+
+export const generateWeeklySummary = async (
+  generateWeeklySummaryBody: GenerateWeeklySummaryBody,
+  options?: RequestInit,
+): Promise<WeeklySummaryResult> => {
+  return customFetch<WeeklySummaryResult>(getGenerateWeeklySummaryUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(generateWeeklySummaryBody),
+  });
+};
+
+export const getGenerateWeeklySummaryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateWeeklySummary>>,
+    TError,
+    { data: BodyType<GenerateWeeklySummaryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof generateWeeklySummary>>,
+  TError,
+  { data: BodyType<GenerateWeeklySummaryBody> },
+  TContext
+> => {
+  const mutationKey = ["generateWeeklySummary"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof generateWeeklySummary>>,
+    { data: BodyType<GenerateWeeklySummaryBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return generateWeeklySummary(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GenerateWeeklySummaryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof generateWeeklySummary>>
+>;
+export type GenerateWeeklySummaryMutationBody =
+  BodyType<GenerateWeeklySummaryBody>;
+export type GenerateWeeklySummaryMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Generate a weekly work summary for the week containing a given date
+ */
+export const useGenerateWeeklySummary = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateWeeklySummary>>,
+    TError,
+    { data: BodyType<GenerateWeeklySummaryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof generateWeeklySummary>>,
+  TError,
+  { data: BodyType<GenerateWeeklySummaryBody> },
+  TContext
+> => {
+  return useMutation(getGenerateWeeklySummaryMutationOptions(options));
+};
+
+/**
+ * @summary AI anomaly detection for a day's entries before dispatch
+ */
+export const getValidateDayUrl = () => {
+  return `/api/entries/validate-day`;
+};
+
+export const validateDay = async (
+  validateDayBody: ValidateDayBody,
+  options?: RequestInit,
+): Promise<ValidateDayResult> => {
+  return customFetch<ValidateDayResult>(getValidateDayUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(validateDayBody),
+  });
+};
+
+export const getValidateDayMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof validateDay>>,
+    TError,
+    { data: BodyType<ValidateDayBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof validateDay>>,
+  TError,
+  { data: BodyType<ValidateDayBody> },
+  TContext
+> => {
+  const mutationKey = ["validateDay"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof validateDay>>,
+    { data: BodyType<ValidateDayBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return validateDay(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ValidateDayMutationResult = NonNullable<
+  Awaited<ReturnType<typeof validateDay>>
+>;
+export type ValidateDayMutationBody = BodyType<ValidateDayBody>;
+export type ValidateDayMutationError = ErrorType<unknown>;
+
+/**
+ * @summary AI anomaly detection for a day's entries before dispatch
+ */
+export const useValidateDay = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof validateDay>>,
+    TError,
+    { data: BodyType<ValidateDayBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof validateDay>>,
+  TError,
+  { data: BodyType<ValidateDayBody> },
+  TContext
+> => {
+  return useMutation(getValidateDayMutationOptions(options));
+};
+
+/**
+ * @summary Parse free-form log text into structured entries (dry-run, no save)
+ */
+export const getBulkParseEntriesUrl = () => {
+  return `/api/entries/bulk-parse`;
+};
+
+export const bulkParseEntries = async (
+  bulkParseEntriesBody: BulkParseEntriesBody,
+  options?: RequestInit,
+): Promise<BulkParseResult> => {
+  return customFetch<BulkParseResult>(getBulkParseEntriesUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(bulkParseEntriesBody),
+  });
+};
+
+export const getBulkParseEntriesMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkParseEntries>>,
+    TError,
+    { data: BodyType<BulkParseEntriesBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof bulkParseEntries>>,
+  TError,
+  { data: BodyType<BulkParseEntriesBody> },
+  TContext
+> => {
+  const mutationKey = ["bulkParseEntries"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof bulkParseEntries>>,
+    { data: BodyType<BulkParseEntriesBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return bulkParseEntries(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type BulkParseEntriesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof bulkParseEntries>>
+>;
+export type BulkParseEntriesMutationBody = BodyType<BulkParseEntriesBody>;
+export type BulkParseEntriesMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Parse free-form log text into structured entries (dry-run, no save)
+ */
+export const useBulkParseEntries = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkParseEntries>>,
+    TError,
+    { data: BodyType<BulkParseEntriesBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof bulkParseEntries>>,
+  TError,
+  { data: BodyType<BulkParseEntriesBody> },
+  TContext
+> => {
+  return useMutation(getBulkParseEntriesMutationOptions(options));
+};
+
+/**
+ * @summary Parse text or accept pre-parsed entries and save to DB
+ */
+export const getBulkImportEntriesUrl = () => {
+  return `/api/entries/bulk-import`;
+};
+
+export const bulkImportEntries = async (
+  bulkImportInput: BulkImportInput,
+  options?: RequestInit,
+): Promise<BulkImportResult> => {
+  return customFetch<BulkImportResult>(getBulkImportEntriesUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(bulkImportInput),
+  });
+};
+
+export const getBulkImportEntriesMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkImportEntries>>,
+    TError,
+    { data: BodyType<BulkImportInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof bulkImportEntries>>,
+  TError,
+  { data: BodyType<BulkImportInput> },
+  TContext
+> => {
+  const mutationKey = ["bulkImportEntries"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof bulkImportEntries>>,
+    { data: BodyType<BulkImportInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return bulkImportEntries(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type BulkImportEntriesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof bulkImportEntries>>
+>;
+export type BulkImportEntriesMutationBody = BodyType<BulkImportInput>;
+export type BulkImportEntriesMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Parse text or accept pre-parsed entries and save to DB
+ */
+export const useBulkImportEntries = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof bulkImportEntries>>,
+    TError,
+    { data: BodyType<BulkImportInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof bulkImportEntries>>,
+  TError,
+  { data: BodyType<BulkImportInput> },
+  TContext
+> => {
+  return useMutation(getBulkImportEntriesMutationOptions(options));
+};
+
+/**
+ * @summary Compare local entries vs Basecamp time entries for a date range
+ */
+export const getBasecampCompareUrl = (params?: BasecampCompareParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/entries/basecamp-compare?${stringifiedParams}`
+    : `/api/entries/basecamp-compare`;
+};
+
+export const basecampCompare = async (
+  params?: BasecampCompareParams,
+  options?: RequestInit,
+): Promise<BasecampCompareResult> => {
+  return customFetch<BasecampCompareResult>(getBasecampCompareUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getBasecampCompareQueryKey = (params?: BasecampCompareParams) => {
+  return [
+    `/api/entries/basecamp-compare`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getBasecampCompareQueryOptions = <
+  TData = Awaited<ReturnType<typeof basecampCompare>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: BasecampCompareParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof basecampCompare>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getBasecampCompareQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof basecampCompare>>> = ({
+    signal,
+  }) => basecampCompare(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof basecampCompare>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type BasecampCompareQueryResult = NonNullable<
+  Awaited<ReturnType<typeof basecampCompare>>
+>;
+export type BasecampCompareQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Compare local entries vs Basecamp time entries for a date range
+ */
+
+export function useBasecampCompare<
+  TData = Awaited<ReturnType<typeof basecampCompare>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: BasecampCompareParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof basecampCompare>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getBasecampCompareQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Import selected Basecamp-only entries into local DB
+ */
+export const getBasecampPullUrl = () => {
+  return `/api/entries/basecamp-pull`;
+};
+
+export const basecampPull = async (
+  basecampPullInput: BasecampPullInput,
+  options?: RequestInit,
+): Promise<BulkImportResult> => {
+  return customFetch<BulkImportResult>(getBasecampPullUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(basecampPullInput),
+  });
+};
+
+export const getBasecampPullMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof basecampPull>>,
+    TError,
+    { data: BodyType<BasecampPullInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof basecampPull>>,
+  TError,
+  { data: BodyType<BasecampPullInput> },
+  TContext
+> => {
+  const mutationKey = ["basecampPull"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof basecampPull>>,
+    { data: BodyType<BasecampPullInput> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return basecampPull(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type BasecampPullMutationResult = NonNullable<
+  Awaited<ReturnType<typeof basecampPull>>
+>;
+export type BasecampPullMutationBody = BodyType<BasecampPullInput>;
+export type BasecampPullMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Import selected Basecamp-only entries into local DB
+ */
+export const useBasecampPull = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof basecampPull>>,
+    TError,
+    { data: BodyType<BasecampPullInput> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof basecampPull>>,
+  TError,
+  { data: BodyType<BasecampPullInput> },
+  TContext
+> => {
+  return useMutation(getBasecampPullMutationOptions(options));
+};
+
+/**
  * @summary Submit end-of-day log — sends email and pushes to Basecamp
  */
 export const getSubmitDayUrl = () => {
@@ -601,10 +1391,12 @@ export const getSearchJiraTicketsQueryOptions = <
 >(
   params: SearchJiraTicketsParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof searchJiraTickets>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchJiraTickets>>,
+        TError,
+        TData
+      >
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -640,10 +1432,12 @@ export function useSearchJiraTickets<
 >(
   params: SearchJiraTicketsParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof searchJiraTickets>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof searchJiraTickets>>,
+        TError,
+        TData
+      >
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -703,10 +1497,12 @@ export const getGetBitbucketCommitsQueryOptions = <
 >(
   params?: GetBitbucketCommitsParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof getBitbucketCommits>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getBitbucketCommits>>,
+        TError,
+        TData
+      >
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -743,10 +1539,12 @@ export function useGetBitbucketCommits<
 >(
   params?: GetBitbucketCommitsParams,
   options?: {
-    query?: UseQueryOptions<
-      Awaited<ReturnType<typeof getBitbucketCommits>>,
-      TError,
-      TData
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getBitbucketCommits>>,
+        TError,
+        TData
+      >
     >;
     request?: SecondParameter<typeof customFetch>;
   },
@@ -759,6 +1557,184 @@ export function useGetBitbucketCommits<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Get available status transitions for a Jira issue
+ */
+export const getGetJiraTransitionsUrl = (key: string) => {
+  return `/api/integrations/jira/issue/${key}/transitions`;
+};
+
+export const getJiraTransitions = async (
+  key: string,
+  options?: RequestInit,
+): Promise<JiraTransitionsResponse> => {
+  return customFetch<JiraTransitionsResponse>(getGetJiraTransitionsUrl(key), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetJiraTransitionsQueryKey = (key: string) => {
+  return [`/api/integrations/jira/issue/${key}/transitions`] as const;
+};
+
+export const getGetJiraTransitionsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getJiraTransitions>>,
+  TError = ErrorType<unknown>,
+>(
+  key: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getJiraTransitions>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetJiraTransitionsQueryKey(key);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getJiraTransitions>>
+  > = ({ signal }) => getJiraTransitions(key, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!key,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getJiraTransitions>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetJiraTransitionsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getJiraTransitions>>
+>;
+export type GetJiraTransitionsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get available status transitions for a Jira issue
+ */
+
+export function useGetJiraTransitions<
+  TData = Awaited<ReturnType<typeof getJiraTransitions>>,
+  TError = ErrorType<unknown>,
+>(
+  key: string,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<
+        Awaited<ReturnType<typeof getJiraTransitions>>,
+        TError,
+        TData
+      >
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetJiraTransitionsQueryOptions(key, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Transition a Jira issue to a new status
+ */
+export const getTransitionJiraIssueUrl = (key: string) => {
+  return `/api/integrations/jira/issue/${key}/transition`;
+};
+
+export const transitionJiraIssue = async (
+  key: string,
+  transitionJiraIssueBody: TransitionJiraIssueBody,
+  options?: RequestInit,
+): Promise<DeleteResult> => {
+  return customFetch<DeleteResult>(getTransitionJiraIssueUrl(key), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(transitionJiraIssueBody),
+  });
+};
+
+export const getTransitionJiraIssueMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof transitionJiraIssue>>,
+    TError,
+    { key: string; data: BodyType<TransitionJiraIssueBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof transitionJiraIssue>>,
+  TError,
+  { key: string; data: BodyType<TransitionJiraIssueBody> },
+  TContext
+> => {
+  const mutationKey = ["transitionJiraIssue"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof transitionJiraIssue>>,
+    { key: string; data: BodyType<TransitionJiraIssueBody> }
+  > = (props) => {
+    const { key, data } = props ?? {};
+
+    return transitionJiraIssue(key, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TransitionJiraIssueMutationResult = NonNullable<
+  Awaited<ReturnType<typeof transitionJiraIssue>>
+>;
+export type TransitionJiraIssueMutationBody = BodyType<TransitionJiraIssueBody>;
+export type TransitionJiraIssueMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Transition a Jira issue to a new status
+ */
+export const useTransitionJiraIssue = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof transitionJiraIssue>>,
+    TError,
+    { key: string; data: BodyType<TransitionJiraIssueBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof transitionJiraIssue>>,
+  TError,
+  { key: string; data: BodyType<TransitionJiraIssueBody> },
+  TContext
+> => {
+  return useMutation(getTransitionJiraIssueMutationOptions(options));
+};
 
 /**
  * @summary Get Jira tickets assigned to the current user (default view, no search)
@@ -784,10 +1760,8 @@ export const getGetMyJiraTicketsQueryOptions = <
   TData = Awaited<ReturnType<typeof getMyJiraTickets>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getMyJiraTickets>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getMyJiraTickets>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }) => {
@@ -819,10 +1793,8 @@ export function useGetMyJiraTickets<
   TData = Awaited<ReturnType<typeof getMyJiraTickets>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getMyJiraTickets>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getMyJiraTickets>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
@@ -844,8 +1816,8 @@ export const getGetMyBitbucketPRsUrl = () => {
 
 export const getMyBitbucketPRs = async (
   options?: RequestInit,
-): Promise<BitbucketPR[]> => {
-  return customFetch<BitbucketPR[]>(getGetMyBitbucketPRsUrl(), {
+): Promise<BitbucketPRsResponse> => {
+  return customFetch<BitbucketPRsResponse>(getGetMyBitbucketPRsUrl(), {
     ...options,
     method: "GET",
   });
@@ -859,10 +1831,12 @@ export const getGetMyBitbucketPRsQueryOptions = <
   TData = Awaited<ReturnType<typeof getMyBitbucketPRs>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getMyBitbucketPRs>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+      TError,
+      TData
+    >
   >;
   request?: SecondParameter<typeof customFetch>;
 }) => {
@@ -894,10 +1868,12 @@ export function useGetMyBitbucketPRs<
   TData = Awaited<ReturnType<typeof getMyBitbucketPRs>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getMyBitbucketPRs>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getMyBitbucketPRs>>,
+      TError,
+      TData
+    >
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
@@ -934,10 +1910,12 @@ export const getGetBasecampTodoListsQueryOptions = <
   TData = Awaited<ReturnType<typeof getBasecampTodoLists>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getBasecampTodoLists>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getBasecampTodoLists>>,
+      TError,
+      TData
+    >
   >;
   request?: SecondParameter<typeof customFetch>;
 }) => {
@@ -969,14 +1947,106 @@ export function useGetBasecampTodoLists<
   TData = Awaited<ReturnType<typeof getBasecampTodoLists>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getBasecampTodoLists>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getBasecampTodoLists>>,
+      TError,
+      TData
+    >
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetBasecampTodoListsQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Get aggregated workload analytics for a week or month
+ */
+export const getGetAnalyticsUrl = (params?: GetAnalyticsParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/analytics?${stringifiedParams}`
+    : `/api/analytics`;
+};
+
+export const getAnalytics = async (
+  params?: GetAnalyticsParams,
+  options?: RequestInit,
+): Promise<AnalyticsResult> => {
+  return customFetch<AnalyticsResult>(getGetAnalyticsUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetAnalyticsQueryKey = (params?: GetAnalyticsParams) => {
+  return [`/api/analytics`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetAnalyticsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getAnalytics>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetAnalyticsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getAnalytics>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetAnalyticsQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalytics>>> = ({
+    signal,
+  }) => getAnalytics(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getAnalytics>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetAnalyticsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getAnalytics>>
+>;
+export type GetAnalyticsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get aggregated workload analytics for a week or month
+ */
+
+export function useGetAnalytics<
+  TData = Awaited<ReturnType<typeof getAnalytics>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetAnalyticsParams,
+  options?: {
+    query?: Partial<
+      UseQueryOptions<Awaited<ReturnType<typeof getAnalytics>>, TError, TData>
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetAnalyticsQueryOptions(params, options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;
@@ -1009,10 +2079,8 @@ export const getGetSettingsQueryOptions = <
   TData = Awaited<ReturnType<typeof getSettings>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getSettings>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }) => {
@@ -1044,10 +2112,8 @@ export function useGetSettings<
   TData = Awaited<ReturnType<typeof getSettings>>,
   TError = ErrorType<unknown>,
 >(options?: {
-  query?: UseQueryOptions<
-    Awaited<ReturnType<typeof getSettings>>,
-    TError,
-    TData
+  query?: Partial<
+    UseQueryOptions<Awaited<ReturnType<typeof getSettings>>, TError, TData>
   >;
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
@@ -1144,4 +2210,280 @@ export const useUpdateSettings = <
   TContext
 > => {
   return useMutation(getUpdateSettingsMutationOptions(options));
+};
+
+/**
+ * @summary Get configuration and connection status for all integrated services
+ */
+export const getGetServicesStatusUrl = () => {
+  return `/api/settings/services`;
+};
+
+export const getServicesStatus = async (
+  options?: RequestInit,
+): Promise<ServicesStatusResponse> => {
+  return customFetch<ServicesStatusResponse>(getGetServicesStatusUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetServicesStatusQueryKey = () => {
+  return [`/api/settings/services`] as const;
+};
+
+export const getGetServicesStatusQueryOptions = <
+  TData = Awaited<ReturnType<typeof getServicesStatus>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getServicesStatus>>,
+      TError,
+      TData
+    >
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetServicesStatusQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getServicesStatus>>
+  > = ({ signal }) => getServicesStatus({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getServicesStatus>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetServicesStatusQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getServicesStatus>>
+>;
+export type GetServicesStatusQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get configuration and connection status for all integrated services
+ */
+
+export function useGetServicesStatus<
+  TData = Awaited<ReturnType<typeof getServicesStatus>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: Partial<
+    UseQueryOptions<
+      Awaited<ReturnType<typeof getServicesStatus>>,
+      TError,
+      TData
+    >
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetServicesStatusQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Save encrypted credentials for a service and test the connection
+ */
+export const getSaveServiceCredentialsUrl = (
+  service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq",
+) => {
+  return `/api/settings/services/${service}`;
+};
+
+export const saveServiceCredentials = async (
+  service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq",
+  saveServiceCredentialsInput: SaveServiceCredentialsInput,
+  options?: RequestInit,
+): Promise<TestConnectionResult> => {
+  return customFetch<TestConnectionResult>(
+    getSaveServiceCredentialsUrl(service),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(saveServiceCredentialsInput),
+    },
+  );
+};
+
+export const getSaveServiceCredentialsMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof saveServiceCredentials>>,
+    TError,
+    {
+      service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+      data: BodyType<SaveServiceCredentialsInput>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof saveServiceCredentials>>,
+  TError,
+  {
+    service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+    data: BodyType<SaveServiceCredentialsInput>;
+  },
+  TContext
+> => {
+  const mutationKey = ["saveServiceCredentials"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof saveServiceCredentials>>,
+    {
+      service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+      data: BodyType<SaveServiceCredentialsInput>;
+    }
+  > = (props) => {
+    const { service, data } = props ?? {};
+
+    return saveServiceCredentials(service, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SaveServiceCredentialsMutationResult = NonNullable<
+  Awaited<ReturnType<typeof saveServiceCredentials>>
+>;
+export type SaveServiceCredentialsMutationBody =
+  BodyType<SaveServiceCredentialsInput>;
+export type SaveServiceCredentialsMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Save encrypted credentials for a service and test the connection
+ */
+export const useSaveServiceCredentials = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof saveServiceCredentials>>,
+    TError,
+    {
+      service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+      data: BodyType<SaveServiceCredentialsInput>;
+    },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof saveServiceCredentials>>,
+  TError,
+  {
+    service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+    data: BodyType<SaveServiceCredentialsInput>;
+  },
+  TContext
+> => {
+  return useMutation(getSaveServiceCredentialsMutationOptions(options));
+};
+
+/**
+ * @summary Test the live connection for a service without saving credentials
+ */
+export const getTestServiceConnectionUrl = (
+  service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq",
+) => {
+  return `/api/settings/test/${service}`;
+};
+
+export const testServiceConnection = async (
+  service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq",
+  options?: RequestInit,
+): Promise<TestConnectionResult> => {
+  return customFetch<TestConnectionResult>(
+    getTestServiceConnectionUrl(service),
+    {
+      ...options,
+      method: "POST",
+    },
+  );
+};
+
+export const getTestServiceConnectionMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof testServiceConnection>>,
+    TError,
+    { service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq" },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof testServiceConnection>>,
+  TError,
+  { service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq" },
+  TContext
+> => {
+  const mutationKey = ["testServiceConnection"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof testServiceConnection>>,
+    { service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq" }
+  > = (props) => {
+    const { service } = props ?? {};
+
+    return testServiceConnection(service, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type TestServiceConnectionMutationResult = NonNullable<
+  Awaited<ReturnType<typeof testServiceConnection>>
+>;
+
+export type TestServiceConnectionMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Test the live connection for a service without saving credentials
+ */
+export const useTestServiceConnection = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof testServiceConnection>>,
+    TError,
+    { service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq" },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof testServiceConnection>>,
+  TError,
+  { service: "gmail" | "jira" | "bitbucket" | "basecamp" | "groq" },
+  TContext
+> => {
+  return useMutation(getTestServiceConnectionMutationOptions(options));
 };

@@ -110,6 +110,193 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeleteResult"
 
+  /entries/recent-tickets:
+    get:
+      operationId: getRecentTickets
+      tags: [entries]
+      summary: Get last 10 distinct ticket IDs used in the past 7 days
+      responses:
+        "200":
+          description: Recent ticket IDs
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecentTicketsResponse"
+
+  /entries/enhance-description:
+    post:
+      operationId: enhanceDescription
+      tags: [entries]
+      summary: AI-enhance a short description into a professional one-liner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnhanceDescriptionInput"
+      responses:
+        "200":
+          description: Enhanced description
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnhanceDescriptionResult"
+
+  /entries/standup:
+    post:
+      operationId: generateStandup
+      tags: [entries]
+      summary: Generate a standup update from yesterday and today's entries
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+              required: [date]
+      responses:
+        "200":
+          description: Standup update
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StandupResult"
+
+  /entries/weekly-summary:
+    post:
+      operationId: generateWeeklySummary
+      tags: [entries]
+      summary: Generate a weekly work summary for the week containing a given date
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+              required: [date]
+      responses:
+        "200":
+          description: Weekly summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeeklySummaryResult"
+
+  /entries/validate-day:
+    post:
+      operationId: validateDay
+      tags: [entries]
+      summary: AI anomaly detection for a day's entries before dispatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+              required: [date]
+      responses:
+        "200":
+          description: Validation warnings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidateDayResult"
+
+  /entries/bulk-parse:
+    post:
+      operationId: bulkParseEntries
+      tags: [entries]
+      summary: Parse free-form log text into structured entries (dry-run, no save)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text:
+                  type: string
+              required: [text]
+      responses:
+        "200":
+          description: Parsed entries preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkParseResult"
+
+  /entries/bulk-import:
+    post:
+      operationId: bulkImportEntries
+      tags: [entries]
+      summary: Parse text or accept pre-parsed entries and save to DB
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BulkImportInput"
+      responses:
+        "200":
+          description: Import result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkImportResult"
+
+  /entries/basecamp-compare:
+    get:
+      operationId: basecampCompare
+      tags: [entries]
+      summary: Compare local entries vs Basecamp time entries for a date range
+      parameters:
+        - name: date
+          in: query
+          schema:
+            type: string
+          description: Reference date (YYYY-MM-DD)
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [day, week]
+          description: Compare a single day or full week
+      responses:
+        "200":
+          description: Comparison result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BasecampCompareResult"
+
+  /entries/basecamp-pull:
+    post:
+      operationId: basecampPull
+      tags: [entries]
+      summary: Import selected Basecamp-only entries into local DB
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BasecampPullInput"
+      responses:
+        "200":
+          description: Pull result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BulkImportResult"
+
   /entries/submit-day:
     post:
       operationId: submitDay
@@ -174,6 +361,54 @@ paths:
                 items:
                   $ref: "#/components/schemas/BitbucketCommit"
 
+  /integrations/jira/issue/{key}/transitions:
+    get:
+      operationId: getJiraTransitions
+      tags: [integrations]
+      summary: Get available status transitions for a Jira issue
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Available transitions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JiraTransitionsResponse"
+
+  /integrations/jira/issue/{key}/transition:
+    post:
+      operationId: transitionJiraIssue
+      tags: [integrations]
+      summary: Transition a Jira issue to a new status
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                transitionId:
+                  type: string
+              required: [transitionId]
+      responses:
+        "200":
+          description: Transition result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteResult"
+
   /integrations/jira/my-tickets:
     get:
       operationId: getMyJiraTickets
@@ -196,13 +431,11 @@ paths:
       summary: Get pull requests authored by the current user, grouped by state
       responses:
         "200":
-          description: PRs by state
+          description: PRs with optional partial fetch errors
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/BitbucketPR"
+                $ref: "#/components/schemas/BitbucketPRsResponse"
 
   /integrations/basecamp/todo-lists:
     get:
@@ -218,6 +451,31 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/BasecampTodoList"
+
+  /analytics:
+    get:
+      operationId: getAnalytics
+      tags: [entries]
+      summary: Get aggregated workload analytics for a week or month
+      parameters:
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [week, month]
+            default: week
+        - name: date
+          in: query
+          schema:
+            type: string
+          description: Any date within the desired range (YYYY-MM-DD), defaults to today
+      responses:
+        "200":
+          description: Analytics data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyticsResult"
 
   /settings:
     get:
@@ -248,6 +506,65 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppSettings"
+
+  /settings/services:
+    get:
+      operationId: getServicesStatus
+      tags: [settings]
+      summary: Get configuration and connection status for all integrated services
+      responses:
+        "200":
+          description: Service statuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServicesStatusResponse"
+
+  /settings/services/{service}:
+    post:
+      operationId: saveServiceCredentials
+      tags: [settings]
+      summary: Save encrypted credentials for a service and test the connection
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [gmail, jira, bitbucket, basecamp, groq]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SaveServiceCredentialsInput"
+      responses:
+        "200":
+          description: Save result with connection test outcome
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestConnectionResult"
+
+  /settings/test/{service}:
+    post:
+      operationId: testServiceConnection
+      tags: [settings]
+      summary: Test the live connection for a service without saving credentials
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [gmail, jira, bitbucket, basecamp, groq]
+      responses:
+        "200":
+          description: Connection test result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestConnectionResult"
 
 components:
   schemas:
@@ -282,6 +599,9 @@ components:
           type: number
         basecampSynced:
           type: boolean
+        basecampTimeEntryId:
+          type: string
+          nullable: true
         createdAt:
           type: string
       required:
@@ -347,6 +667,12 @@ components:
           type: boolean
         pushToBasecamp:
           type: boolean
+        emailBody:
+          type: string
+          description: Pre-edited email body from the preview modal
+        emailSubject:
+          type: string
+          description: Pre-edited email subject from the preview modal
       required:
         - date
 
@@ -437,12 +763,40 @@ components:
           type: string
         updated:
           type: string
+        storyPoints:
+          type: number
+          nullable: true
+        sprint:
+          type: string
+          nullable: true
+        parentKey:
+          type: string
+          nullable: true
+        parentSummary:
+          type: string
+          nullable: true
       required:
         - key
         - summary
         - status
         - statusCategory
         - issueType
+
+    BitbucketPRsResponse:
+      type: object
+      properties:
+        prs:
+          type: array
+          items:
+            $ref: "#/components/schemas/BitbucketPR"
+        fetchErrors:
+          type: array
+          items:
+            type: string
+          description: Per-state errors if some states failed to fetch (e.g. scope missing)
+      required:
+        - prs
+        - fetchErrors
 
     BitbucketPR:
       type: object
@@ -479,29 +833,37 @@ components:
           type: array
           items:
             type: string
+        basecampPermanentListIds:
+          type: array
+          items:
+            type: string
+          description: Non-sprint Basecamp lists (e.g. Team Training) that are never pruned
         emailRecipients:
           type: string
+        emailCc:
+          type: string
+          description: Comma-separated CC email addresses
         emailGreeting:
           type: string
           description: Opening line of the daily log email (e.g. "AOA Sir,")
         emailSignature:
           type: string
           description: Multi-line closing signature block
-        gmailUser:
+        workdayStart:
           type: string
-        jiraBaseUrl:
+          description: Workday start time, HH:MM
+        workdayEnd:
           type: string
-        jiraUserEmail:
-          type: string
-        bitbucketUsername:
-          type: string
+          description: Workday end time, HH:MM
+        targetHoursPerDay:
+          type: number
+          description: Target logged hours per day
       required:
         - basecampTodoListIds
         - emailRecipients
-        - gmailUser
-        - jiraBaseUrl
-        - jiraUserEmail
-        - bitbucketUsername
+        - workdayStart
+        - workdayEnd
+        - targetHoursPerDay
 
     UpdateSettingsInput:
       type: object
@@ -510,9 +872,351 @@ components:
           type: array
           items:
             type: string
+        basecampPermanentListIds:
+          type: array
+          items:
+            type: string
         emailRecipients:
+          type: string
+        emailCc:
           type: string
         emailGreeting:
           type: string
         emailSignature:
           type: string
+        workdayStart:
+          type: string
+        workdayEnd:
+          type: string
+        targetHoursPerDay:
+          type: number
+
+    RecentTicketsResponse:
+      type: object
+      properties:
+        tickets:
+          type: array
+          items:
+            type: string
+      required:
+        - tickets
+
+    EnhanceDescriptionInput:
+      type: object
+      properties:
+        ticketId:
+          type: string
+        description:
+          type: string
+        ticketSummary:
+          type: string
+      required:
+        - ticketId
+        - description
+
+    EnhanceDescriptionResult:
+      type: object
+      properties:
+        enhanced:
+          type: string
+        aiEnhanced:
+          type: boolean
+      required:
+        - enhanced
+        - aiEnhanced
+
+    StandupResult:
+      type: object
+      properties:
+        standup:
+          type: string
+        aiEnhanced:
+          type: boolean
+      required:
+        - standup
+        - aiEnhanced
+
+    WeeklySummaryResult:
+      type: object
+      properties:
+        summary:
+          type: string
+        aiEnhanced:
+          type: boolean
+        weekStart:
+          type: string
+        weekEnd:
+          type: string
+        totalHours:
+          type: number
+        ticketBreakdown:
+          type: array
+          items:
+            type: object
+            properties:
+              ticket:
+                type: string
+              hours:
+                type: number
+      required:
+        - summary
+        - aiEnhanced
+        - weekStart
+        - weekEnd
+        - totalHours
+        - ticketBreakdown
+
+    ValidateDayWarning:
+      type: object
+      properties:
+        type:
+          type: string
+        message:
+          type: string
+        severity:
+          type: string
+          enum: [warning, info]
+      required:
+        - type
+        - message
+        - severity
+
+    ValidateDayResult:
+      type: object
+      properties:
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/ValidateDayWarning"
+      required:
+        - warnings
+
+    JiraTransition:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        toStatus:
+          type: string
+        toCategory:
+          type: string
+      required:
+        - id
+        - name
+        - toStatus
+        - toCategory
+
+    JiraTransitionsResponse:
+      type: object
+      properties:
+        transitions:
+          type: array
+          items:
+            $ref: "#/components/schemas/JiraTransition"
+      required:
+        - transitions
+
+    AnalyticsResult:
+      type: object
+      properties:
+        range:
+          type: string
+        startDate:
+          type: string
+        endDate:
+          type: string
+        totalHours:
+          type: number
+        byTicket:
+          type: array
+          items:
+            type: object
+            properties:
+              ticket:
+                type: string
+              hours:
+                type: number
+        byDay:
+          type: array
+          items:
+            type: object
+            properties:
+              date:
+                type: string
+              hours:
+                type: number
+        byHour:
+          type: array
+          items:
+            type: object
+            properties:
+              hour:
+                type: integer
+              count:
+                type: integer
+      required:
+        - range
+        - startDate
+        - endDate
+        - totalHours
+        - byTicket
+        - byDay
+        - byHour
+
+    ServiceStatus:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Service identifier (gmail, jira, bitbucket, basecamp, groq)
+        configured:
+          type: boolean
+          description: Whether all required credentials are present
+        connected:
+          type: boolean
+          description: Whether the last live connection test succeeded
+        connectionMessage:
+          type: string
+          description: Human-readable connection status message
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: Non-secret display fields (e.g. user email, base URL)
+      required:
+        - id
+        - configured
+        - connected
+        - connectionMessage
+        - fields
+
+    ServicesStatusResponse:
+      type: object
+      properties:
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceStatus"
+      required:
+        - services
+
+    SaveServiceCredentialsInput:
+      type: object
+      description: Key/value map of credential fields for the service
+      additionalProperties:
+        type: string
+
+    TestConnectionResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required:
+        - success
+        - message
+
+    ParsedBulkEntry:
+      type: object
+      properties:
+        date:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+        ticketId:
+          type: string
+        description:
+          type: string
+        durationHours:
+          type: number
+      required: [date, startTime, endTime, ticketId, description, durationHours]
+
+    BulkParseResult:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParsedBulkEntry"
+        count:
+          type: integer
+      required: [entries, count]
+
+    BulkImportInput:
+      type: object
+      properties:
+        text:
+          type: string
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParsedBulkEntry"
+
+    BulkImportResult:
+      type: object
+      properties:
+        created:
+          type: integer
+        createdIds:
+          type: array
+          items:
+            type: integer
+        skipped:
+          type: array
+          items:
+            type: string
+        errors:
+          type: array
+          items:
+            type: string
+      required: [created, skipped, errors]
+
+    BasecampEntry:
+      type: object
+      properties:
+        id:
+          type: string
+        date:
+          type: string
+        hours:
+          type: number
+        description:
+          type: string
+        parsedTicketId:
+          type: string
+        todoItemId:
+          type: string
+      required: [id, date, hours, description]
+
+    BasecampCompareResult:
+      type: object
+      properties:
+        fromDate:
+          type: string
+        toDate:
+          type: string
+        synced:
+          type: integer
+        localOnly:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimeEntry"
+        basecampOnly:
+          type: array
+          items:
+            $ref: "#/components/schemas/BasecampEntry"
+      required: [fromDate, toDate, synced, localOnly, basecampOnly]
+
+    BasecampPullInput:
+      type: object
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/BasecampEntry"
+      required: [entries]

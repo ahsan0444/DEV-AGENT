@@ -22,6 +22,7 @@ export interface TimeEntry {
   description: string;
   durationHours: number;
   basecampSynced: boolean;
+  basecampTimeEntryId?: string | null;
   createdAt: string;
 }
 
@@ -50,6 +51,10 @@ export interface SubmitDayInput {
   date: string;
   sendEmail?: boolean;
   pushToBasecamp?: boolean;
+  /** Pre-edited email body from the preview modal */
+  emailBody?: string;
+  /** Pre-edited email subject from the preview modal */
+  emailSubject?: string;
 }
 
 export interface SubmitDayResult {
@@ -90,6 +95,10 @@ export interface JiraTicketDetail {
   issueType: string;
   priority?: string;
   updated?: string;
+  storyPoints?: number | null;
+  sprint?: string | null;
+  parentKey?: string | null;
+  parentSummary?: string | null;
 }
 
 export interface BitbucketPR {
@@ -105,24 +114,210 @@ export interface BitbucketPR {
   link?: string;
 }
 
+export interface BitbucketPRsResponse {
+  prs: BitbucketPR[];
+  /** Per-state errors if some states failed to fetch (e.g. scope missing) */
+  fetchErrors: string[];
+}
+
 export interface AppSettings {
   basecampTodoListIds: string[];
+  /** Non-sprint Basecamp lists (e.g. Team Training) that are never pruned */
+  basecampPermanentListIds?: string[];
   emailRecipients: string;
+  /** Comma-separated CC email addresses */
+  emailCc?: string;
   /** Opening line of the daily log email (e.g. "AOA Sir,") */
   emailGreeting?: string;
   /** Multi-line closing signature block */
   emailSignature?: string;
-  gmailUser: string;
-  jiraBaseUrl: string;
-  jiraUserEmail: string;
-  bitbucketUsername: string;
+  /** Workday start time, HH:MM */
+  workdayStart: string;
+  /** Workday end time, HH:MM */
+  workdayEnd: string;
+  /** Target logged hours per day */
+  targetHoursPerDay: number;
 }
 
 export interface UpdateSettingsInput {
   basecampTodoListIds?: string[];
+  basecampPermanentListIds?: string[];
   emailRecipients?: string;
+  emailCc?: string;
   emailGreeting?: string;
   emailSignature?: string;
+  workdayStart?: string;
+  workdayEnd?: string;
+  targetHoursPerDay?: number;
+}
+
+export interface RecentTicketsResponse {
+  tickets: string[];
+}
+
+export interface EnhanceDescriptionInput {
+  ticketId: string;
+  description: string;
+  ticketSummary?: string;
+}
+
+export interface EnhanceDescriptionResult {
+  enhanced: string;
+  aiEnhanced: boolean;
+}
+
+export interface StandupResult {
+  standup: string;
+  aiEnhanced: boolean;
+}
+
+export type WeeklySummaryResultTicketBreakdownItem = {
+  ticket?: string;
+  hours?: number;
+};
+
+export interface WeeklySummaryResult {
+  summary: string;
+  aiEnhanced: boolean;
+  weekStart: string;
+  weekEnd: string;
+  totalHours: number;
+  ticketBreakdown: WeeklySummaryResultTicketBreakdownItem[];
+}
+
+export type ValidateDayWarningSeverity =
+  (typeof ValidateDayWarningSeverity)[keyof typeof ValidateDayWarningSeverity];
+
+export const ValidateDayWarningSeverity = {
+  warning: "warning",
+  info: "info",
+} as const;
+
+export interface ValidateDayWarning {
+  type: string;
+  message: string;
+  severity: ValidateDayWarningSeverity;
+}
+
+export interface ValidateDayResult {
+  warnings: ValidateDayWarning[];
+}
+
+export interface JiraTransition {
+  id: string;
+  name: string;
+  toStatus: string;
+  toCategory: string;
+}
+
+export interface JiraTransitionsResponse {
+  transitions: JiraTransition[];
+}
+
+export type AnalyticsResultByTicketItem = {
+  ticket?: string;
+  hours?: number;
+};
+
+export type AnalyticsResultByDayItem = {
+  date?: string;
+  hours?: number;
+};
+
+export type AnalyticsResultByHourItem = {
+  hour?: number;
+  count?: number;
+};
+
+export interface AnalyticsResult {
+  range: string;
+  startDate: string;
+  endDate: string;
+  totalHours: number;
+  byTicket: AnalyticsResultByTicketItem[];
+  byDay: AnalyticsResultByDayItem[];
+  byHour: AnalyticsResultByHourItem[];
+}
+
+/**
+ * Non-secret display fields (e.g. user email, base URL)
+ */
+export type ServiceStatusFields = { [key: string]: string };
+
+export interface ServiceStatus {
+  /** Service identifier (gmail, jira, bitbucket, basecamp, groq) */
+  id: string;
+  /** Whether all required credentials are present */
+  configured: boolean;
+  /** Whether the last live connection test succeeded */
+  connected: boolean;
+  /** Human-readable connection status message */
+  connectionMessage: string;
+  /** Non-secret display fields (e.g. user email, base URL) */
+  fields: ServiceStatusFields;
+}
+
+export interface ServicesStatusResponse {
+  services: ServiceStatus[];
+}
+
+/**
+ * Key/value map of credential fields for the service
+ */
+export interface SaveServiceCredentialsInput {
+  [key: string]: string;
+}
+
+export interface TestConnectionResult {
+  success: boolean;
+  message: string;
+}
+
+export interface ParsedBulkEntry {
+  date: string;
+  startTime: string;
+  endTime: string;
+  ticketId: string;
+  description: string;
+  durationHours: number;
+}
+
+export interface BulkParseResult {
+  entries: ParsedBulkEntry[];
+  count: number;
+}
+
+export interface BulkImportInput {
+  text?: string;
+  entries?: ParsedBulkEntry[];
+}
+
+export interface BulkImportResult {
+  created: number;
+  createdIds?: number[];
+  skipped: string[];
+  errors: string[];
+}
+
+export interface BasecampEntry {
+  id: string;
+  date: string;
+  hours: number;
+  description: string;
+  parsedTicketId?: string;
+  todoItemId?: string;
+}
+
+export interface BasecampCompareResult {
+  fromDate: string;
+  toDate: string;
+  synced: number;
+  localOnly: TimeEntry[];
+  basecampOnly: BasecampEntry[];
+}
+
+export interface BasecampPullInput {
+  entries: BasecampEntry[];
 }
 
 export type ListEntriesParams = {
@@ -132,6 +327,41 @@ export type ListEntriesParams = {
   date?: string;
 };
 
+export type GenerateStandupBody = {
+  date: string;
+};
+
+export type GenerateWeeklySummaryBody = {
+  date: string;
+};
+
+export type ValidateDayBody = {
+  date: string;
+};
+
+export type BulkParseEntriesBody = {
+  text: string;
+};
+
+export type BasecampCompareParams = {
+  /**
+   * Reference date (YYYY-MM-DD)
+   */
+  date?: string;
+  /**
+   * Compare a single day or full week
+   */
+  range?: BasecampCompareRange;
+};
+
+export type BasecampCompareRange =
+  (typeof BasecampCompareRange)[keyof typeof BasecampCompareRange];
+
+export const BasecampCompareRange = {
+  day: "day",
+  week: "week",
+} as const;
+
 export type SearchJiraTicketsParams = {
   query: string;
 };
@@ -140,3 +370,23 @@ export type GetBitbucketCommitsParams = {
   repo?: string;
   date?: string;
 };
+
+export type TransitionJiraIssueBody = {
+  transitionId: string;
+};
+
+export type GetAnalyticsParams = {
+  range?: GetAnalyticsRange;
+  /**
+   * Any date within the desired range (YYYY-MM-DD), defaults to today
+   */
+  date?: string;
+};
+
+export type GetAnalyticsRange =
+  (typeof GetAnalyticsRange)[keyof typeof GetAnalyticsRange];
+
+export const GetAnalyticsRange = {
+  week: "week",
+  month: "month",
+} as const;

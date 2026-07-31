@@ -8,6 +8,7 @@ This guide shows you how to run DevAgent as a native-feeling Mac desktop app so 
 
 - **Node.js 18+** installed (check with `node -v`)
 - **pnpm** installed: `npm install -g pnpm`
+- **PostgreSQL** running locally (see Step 3)
 - This repository cloned locally: `git clone <your-repo-url>`
 
 ---
@@ -20,30 +21,40 @@ Copy the example env file and fill in your credentials:
 cp .env.example .env
 ```
 
-Open `.env` and fill in every value:
+Open `.env` and fill in every value. The full list of required variables:
 
 ```env
+# Database (local PostgreSQL)
+DATABASE_URL=postgresql://<your-mac-username>@localhost:5432/devagent
+
+# Ports (API server and frontend run on separate ports)
+PORT=5001
+FRONTEND_PORT=3000
+BASE_PATH=/
+
 # Basecamp
 BASECAMP_API_TOKEN=your_basecamp_api_token
 BASECAMP_USER_ID=your_basecamp_person_id
 BASECAMP_PROJECT_ID=your_basecamp_project_id
 
 # Gmail (use App Password, not your real password)
-GMAIL_USER=ahsan.zaheer@jintech.com
+GMAIL_USER=you@example.com
 GMAIL_APP_PASSWORD=your_16_char_app_password
 
 # Email recipients
-EMAIL_RECIPIENTS=hamed@jintech.com
+EMAIL_RECIPIENTS=recipient@example.com
 
 # Jira
-JIRA_BASE_URL=https://oliveruk.atlassian.net
-JIRA_USER_EMAIL=ahsan.zaheer@jintech.com
+JIRA_BASE_URL=https://yourorg.atlassian.net
+JIRA_USER_EMAIL=you@example.com
 JIRA_API_TOKEN=your_jira_api_token
 
 # Bitbucket
-BITBUCKET_USERNAME=ahsan0444
+BITBUCKET_USERNAME=yourusername
 BITBUCKET_APP_PASSWORD=your_bitbucket_app_password
 ```
+
+> **Important — Port 5000 is blocked on macOS:** macOS Ventura/Sonoma reserves port 5000 for AirPlay Receiver. Use `PORT=5001` (or any other free port) for the API server.
 
 > **Gmail App Password**: Go to your Google Account → Security → 2-Step Verification → App Passwords. Generate one for "Mail" / "Other (Custom name)".
 
@@ -61,130 +72,92 @@ BITBUCKET_APP_PASSWORD=your_bitbucket_app_password
 pnpm install
 ```
 
+> **Note:** The `pnpm-workspace.yaml` has been updated to include macOS native binaries for rollup, esbuild, and TailwindCSS. If you cloned an older version, make sure you have the latest `pnpm-workspace.yaml` before installing.
+
 ---
 
 ## Step 3 — Set up the database
 
-The app uses a local PostgreSQL database. Make sure PostgreSQL is running, then push the schema:
+The app uses a local PostgreSQL database. Install and start PostgreSQL if you haven't already:
+
+```bash
+# Install (if needed)
+brew install postgresql@16
+
+# Start the service
+brew services start postgresql@16
+
+# Create the database
+createdb devagent
+```
+
+Push the schema:
 
 ```bash
 pnpm --filter @workspace/db run push
 ```
 
+> If you see "No changes detected", the schema is already up to date.
+
 ---
 
-## Step 4 — Run the app (dev mode)
+## Step 4 — Run the app
 
-Start both the API server and the frontend in two terminal tabs:
+### Option A — Single command (recommended)
+
+Use the included startup script to start both servers at once:
+
+```bash
+./start-devagent.sh
+```
+
+This builds the API server, starts it on `PORT` (default 5001), and starts the Vite dev server on `FRONTEND_PORT` (default 3000). Open **http://localhost:3000** in your browser.
+
+### Option B — Two terminals (for development / debugging)
 
 **Terminal 1 — API server:**
 ```bash
-pnpm --filter @workspace/api-server run dev
+export $(grep -v '^#' .env | xargs) && pnpm --filter @workspace/api-server run dev
 ```
 
 **Terminal 2 — Frontend:**
 ```bash
-pnpm --filter @workspace/devlog run dev
+export $(grep -v '^#' .env | xargs) && pnpm --filter @workspace/devlog run dev
 ```
 
-The app will be at: `http://localhost:<PORT>/`
+The frontend proxies all `/api/*` requests to the API server automatically — no manual URL configuration needed.
 
 ---
 
-## Step 5 — Wrap as a Mac desktop app
+## Step 5 — Add DevAgent to your Dock
 
-Pick the method that suits you best. **Option A is the simplest**. Since DevAgent ships with a PWA manifest, Option B (Safari Add to Dock) works seamlessly with the correct icon and name.
+Once the servers are running, you can pin DevAgent to your Dock so you can open it with one click — no browser address bar, no tabs.
 
----
+1. Make sure the servers are running (`./start-devagent.sh`)
+2. Open **Safari** and go to `http://localhost:3000`
+3. In the menu bar choose **File → Add to Dock…** (macOS Sonoma+), or click the **Share** button in the toolbar and choose **Add to Dock**
+4. Set the name to **DevAgent** and click **Add**
 
-### Option A — Chrome/Arc "Create Shortcut" (simplest, no install needed)
-
-1. Open DevAgent in **Google Chrome** or **Arc**
-2. Click the three-dot menu (⋮) → **Save and Share** → **Create Shortcut…** (Chrome) or **Open as App** (Arc)
-3. Check **"Open as window"** → click **Create**
-4. Find the new app in Launchpad, drag it to your Dock
-
-The app now opens in its own window with no browser chrome, just like a native app.
+The DevAgent icon will appear in your Dock and opens the app in a standalone window.
 
 ---
 
-### Option B — Safari "Add to Dock" ⭐ Recommended (macOS Sonoma 14+ only)
+## Step 6 — Auto-start servers on login (optional)
 
-DevAgent ships with a full PWA manifest and icon — this method gives you the proper DevAgent icon in your Dock.
-
-1. Open DevAgent in **Safari**
-2. Click **File** → **Add to Dock…**
-3. Name it "DevAgent" → click **Add**
-4. It now appears in your Dock with the purple `>_` icon as a standalone app
-
----
-
-### Option C — Nativefier (full Electron wrapper, most native-feeling)
-
-This creates a proper `.app` bundle you can put in `/Applications`.
-
-**Install nativefier:**
-```bash
-npm install -g nativefier
-```
-
-**Build the app:**
-```bash
-nativefier \
-  --name "DevAgent" \
-  --darwin-dark-mode-support \
-  --single-instance \
-  "http://localhost:<PORT>/"
-```
-
-This creates a `DevAgent-darwin-arm64/` folder. Inside you'll find `DevAgent.app`.
-
-**Install it:**
-```bash
-cp -r "DevAgent-darwin-arm64/DevAgent.app" /Applications/
-```
-
-Open it from Launchpad or drag it to your Dock.
-
-> **Note**: Replace `<PORT>` with the actual port the devlog frontend runs on. Check the terminal output — it will say something like `Local: http://localhost:18748/`.
-
----
-
-## Step 6 — Auto-start the servers on login (optional)
-
-If you want the API and frontend to start automatically when you log in to your Mac, use a simple shell script.
-
-### Simple shell script approach
-
-Create `start-devagent.sh` in your home folder:
+Run the included script to create `DevAgentAutoStart.app` in `/Applications`. This is a silent background app that starts the servers automatically when you log in.
 
 ```bash
-#!/bin/bash
-cd /path/to/devagent-repo
-
-# Load env vars
-export $(grep -v '^#' .env | xargs)
-
-# Start API server in background
-pnpm --filter @workspace/api-server run dev &
-API_PID=$!
-echo "API server started (PID $API_PID)"
-
-# Start frontend in background
-pnpm --filter @workspace/devlog run dev &
-FRONTEND_PID=$!
-echo "Frontend started (PID $FRONTEND_PID)"
-
-echo "DevAgent is running. Open the app from your Dock."
-wait
+./create-login-item-app.sh
 ```
 
-Make it executable:
-```bash
-chmod +x ~/start-devagent.sh
-```
+Then add it to Login Items:
 
-Add it to **Login Items**: System Settings → General → Login Items → add `start-devagent.sh`.
+1. Open **System Settings** → **General** → **Login Items & Extensions**
+2. Under "Open at Login", click **+**
+3. Navigate to `/Applications` and select **DevAgentAutoStart**
+4. Click **Add**
+
+From now on, the servers start silently in the background on login. When you click the Dock icon the app opens instantly (no waiting for startup).
 
 ---
 
@@ -192,12 +165,15 @@ Add it to **Login Items**: System Settings → General → Login Items → add `
 
 | Problem | Fix |
 |---------|-----|
-| Blank screen in app | Make sure both the API server and frontend are running |
+| Servers not running after login | Make sure `DevAgentAutoStart.app` is in Login Items: System Settings → General → Login Items → **+** → select `/Applications/DevAgentAutoStart`. Re-run `./create-login-item-app.sh` if needed. |
+| Blank screen in app | Make sure both the API server and frontend are running. Check `/tmp/devagent.log` for errors. |
+| `EADDRINUSE` on port 5000 | macOS reserves port 5000 for AirPlay. Change `PORT=5001` in `.env`. |
+| `Cannot find module @rollup/rollup-darwin-arm64` | Run `pnpm install` again — the workspace overrides were updated to include macOS native binaries. |
 | "Jira not configured" | Check `JIRA_BASE_URL`, `JIRA_USER_EMAIL`, `JIRA_API_TOKEN` in `.env` |
 | Email not sending | Verify `GMAIL_APP_PASSWORD` is an App Password (not your real Gmail password) |
 | Basecamp push fails | Check `BASECAMP_API_TOKEN`, `BASECAMP_USER_ID`, `BASECAMP_PROJECT_ID` |
-| Port already in use | Another process is using the port — kill it with `lsof -ti:<port> | xargs kill` |
 | Database error | Make sure PostgreSQL is running: `brew services start postgresql@16` |
+| `DATABASE_URL` missing | Add `DATABASE_URL=postgresql://<username>@localhost:5432/devagent` to `.env` |
 
 ---
 
@@ -205,8 +181,10 @@ Add it to **Login Items**: System Settings → General → Login Items → add `
 
 | Command | What it does |
 |---------|-------------|
+| `./start-devagent.sh` | Start both API server and frontend |
+| `./create-login-item-app.sh` | Create `DevAgentAutoStart.app` for auto-start on login |
 | `pnpm install` | Install all dependencies |
 | `pnpm --filter @workspace/db run push` | Push DB schema changes |
 | `pnpm --filter @workspace/api-spec run codegen` | Regenerate API client after spec changes |
-| `pnpm --filter @workspace/api-server run dev` | Start API server |
-| `pnpm --filter @workspace/devlog run dev` | Start frontend |
+| `pnpm --filter @workspace/api-server run dev` | Build + start API server (dev mode) |
+| `pnpm --filter @workspace/devlog run dev` | Start frontend (Vite dev server) |

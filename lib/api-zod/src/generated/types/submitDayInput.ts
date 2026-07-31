@@ -11,4 +11,8 @@ export interface SubmitDayInput {
   date: string;
   sendEmail?: boolean;
   pushToBasecamp?: boolean;
+  /** Pre-edited email body from the preview modal */
+  emailBody?: string;
+  /** Pre-edited email subject from the preview modal */
+  emailSubject?: string;
 }

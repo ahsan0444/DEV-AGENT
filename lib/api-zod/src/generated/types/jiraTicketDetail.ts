@@ -15,4 +15,8 @@ export interface JiraTicketDetail {
   issueType: string;
   priority?: string;
   updated?: string;
+  storyPoints?: number | null;
+  sprint?: string | null;
+  parentKey?: string | null;
+  parentSummary?: string | null;
 }

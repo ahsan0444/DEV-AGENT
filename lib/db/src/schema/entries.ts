@@ -1,4 +1,4 @@
-import { pgTable, serial, text, boolean, timestamp, real } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, boolean, timestamp, real, index } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -11,8 +11,11 @@ export const timeEntriesTable = pgTable("time_entries", {
   description: text("description").notNull(),
   durationHours: real("duration_hours").notNull(),
   basecampSynced: boolean("basecamp_synced").notNull().default(false),
+  basecampTimeEntryId: text("basecamp_time_entry_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (t) => [
+  index("idx_time_entries_date").on(t.date),
+]);
 
 export const insertTimeEntrySchema = createInsertSchema(timeEntriesTable).omit({
   id: true,

@@ -19,5 +19,6 @@ export interface TimeEntry {
   description: string;
   durationHours: number;
   basecampSynced: boolean;
+  basecampTimeEntryId?: string | null;
   createdAt: string;
 }

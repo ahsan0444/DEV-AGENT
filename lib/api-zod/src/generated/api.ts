@@ -30,6 +30,7 @@ export const ListEntriesResponseItem = zod.object({
   description: zod.string(),
   durationHours: zod.number(),
   basecampSynced: zod.boolean(),
+  basecampTimeEntryId: zod.string().nullish(),
   createdAt: zod.string(),
 });
 export const ListEntriesResponse = zod.array(ListEntriesResponseItem);
@@ -69,6 +70,7 @@ export const UpdateEntryResponse = zod.object({
   description: zod.string(),
   durationHours: zod.number(),
   basecampSynced: zod.boolean(),
+  basecampTimeEntryId: zod.string().nullish(),
   createdAt: zod.string(),
 });
 
@@ -84,12 +86,202 @@ export const DeleteEntryResponse = zod.object({
 });
 
 /**
+ * @summary Get last 10 distinct ticket IDs used in the past 7 days
+ */
+export const GetRecentTicketsResponse = zod.object({
+  tickets: zod.array(zod.string()),
+});
+
+/**
+ * @summary AI-enhance a short description into a professional one-liner
+ */
+export const EnhanceDescriptionBody = zod.object({
+  ticketId: zod.string(),
+  description: zod.string(),
+  ticketSummary: zod.string().optional(),
+});
+
+export const EnhanceDescriptionResponse = zod.object({
+  enhanced: zod.string(),
+  aiEnhanced: zod.boolean(),
+});
+
+/**
+ * @summary Generate a standup update from yesterday and today's entries
+ */
+export const GenerateStandupBody = zod.object({
+  date: zod.string(),
+});
+
+export const GenerateStandupResponse = zod.object({
+  standup: zod.string(),
+  aiEnhanced: zod.boolean(),
+});
+
+/**
+ * @summary Generate a weekly work summary for the week containing a given date
+ */
+export const GenerateWeeklySummaryBody = zod.object({
+  date: zod.string(),
+});
+
+export const GenerateWeeklySummaryResponse = zod.object({
+  summary: zod.string(),
+  aiEnhanced: zod.boolean(),
+  weekStart: zod.string(),
+  weekEnd: zod.string(),
+  totalHours: zod.number(),
+  ticketBreakdown: zod.array(
+    zod.object({
+      ticket: zod.string().optional(),
+      hours: zod.number().optional(),
+    }),
+  ),
+});
+
+/**
+ * @summary AI anomaly detection for a day's entries before dispatch
+ */
+export const ValidateDayBody = zod.object({
+  date: zod.string(),
+});
+
+export const ValidateDayResponse = zod.object({
+  warnings: zod.array(
+    zod.object({
+      type: zod.string(),
+      message: zod.string(),
+      severity: zod.enum(["warning", "info"]),
+    }),
+  ),
+});
+
+/**
+ * @summary Parse free-form log text into structured entries (dry-run, no save)
+ */
+export const BulkParseEntriesBody = zod.object({
+  text: zod.string(),
+});
+
+export const BulkParseEntriesResponse = zod.object({
+  entries: zod.array(
+    zod.object({
+      date: zod.string(),
+      startTime: zod.string(),
+      endTime: zod.string(),
+      ticketId: zod.string(),
+      description: zod.string(),
+      durationHours: zod.number(),
+    }),
+  ),
+  count: zod.number(),
+});
+
+/**
+ * @summary Parse text or accept pre-parsed entries and save to DB
+ */
+export const BulkImportEntriesBody = zod.object({
+  text: zod.string().optional(),
+  entries: zod
+    .array(
+      zod.object({
+        date: zod.string(),
+        startTime: zod.string(),
+        endTime: zod.string(),
+        ticketId: zod.string(),
+        description: zod.string(),
+        durationHours: zod.number(),
+      }),
+    )
+    .optional(),
+});
+
+export const BulkImportEntriesResponse = zod.object({
+  created: zod.number(),
+  createdIds: zod.array(zod.number()).optional(),
+  skipped: zod.array(zod.string()),
+  errors: zod.array(zod.string()),
+});
+
+/**
+ * @summary Compare local entries vs Basecamp time entries for a date range
+ */
+export const BasecampCompareQueryParams = zod.object({
+  date: zod.coerce.string().optional().describe("Reference date (YYYY-MM-DD)"),
+  range: zod
+    .enum(["day", "week"])
+    .optional()
+    .describe("Compare a single day or full week"),
+});
+
+export const BasecampCompareResponse = zod.object({
+  fromDate: zod.string(),
+  toDate: zod.string(),
+  synced: zod.number(),
+  localOnly: zod.array(
+    zod.object({
+      id: zod.number(),
+      date: zod.string().describe("Date in YYYY-MM-DD format"),
+      startTime: zod.string().describe("Start time HH:MM"),
+      endTime: zod.string().describe("End time HH:MM"),
+      ticketId: zod.string().describe("e.g. OMGXI-8771"),
+      description: zod.string(),
+      durationHours: zod.number(),
+      basecampSynced: zod.boolean(),
+      basecampTimeEntryId: zod.string().nullish(),
+      createdAt: zod.string(),
+    }),
+  ),
+  basecampOnly: zod.array(
+    zod.object({
+      id: zod.string(),
+      date: zod.string(),
+      hours: zod.number(),
+      description: zod.string(),
+      parsedTicketId: zod.string().optional(),
+      todoItemId: zod.string().optional(),
+    }),
+  ),
+});
+
+/**
+ * @summary Import selected Basecamp-only entries into local DB
+ */
+export const BasecampPullBody = zod.object({
+  entries: zod.array(
+    zod.object({
+      id: zod.string(),
+      date: zod.string(),
+      hours: zod.number(),
+      description: zod.string(),
+      parsedTicketId: zod.string().optional(),
+      todoItemId: zod.string().optional(),
+    }),
+  ),
+});
+
+export const BasecampPullResponse = zod.object({
+  created: zod.number(),
+  createdIds: zod.array(zod.number()).optional(),
+  skipped: zod.array(zod.string()),
+  errors: zod.array(zod.string()),
+});
+
+/**
  * @summary Submit end-of-day log — sends email and pushes to Basecamp
  */
 export const SubmitDayBody = zod.object({
   date: zod.string().describe("Date to submit (YYYY-MM-DD)"),
   sendEmail: zod.boolean().optional(),
   pushToBasecamp: zod.boolean().optional(),
+  emailBody: zod
+    .string()
+    .optional()
+    .describe("Pre-edited email body from the preview modal"),
+  emailSubject: zod
+    .string()
+    .optional()
+    .describe("Pre-edited email subject from the preview modal"),
 });
 
 export const SubmitDayResponse = zod.object({
@@ -139,6 +331,39 @@ export const GetBitbucketCommitsResponse = zod.array(
 );
 
 /**
+ * @summary Get available status transitions for a Jira issue
+ */
+export const GetJiraTransitionsParams = zod.object({
+  key: zod.coerce.string(),
+});
+
+export const GetJiraTransitionsResponse = zod.object({
+  transitions: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      toStatus: zod.string(),
+      toCategory: zod.string(),
+    }),
+  ),
+});
+
+/**
+ * @summary Transition a Jira issue to a new status
+ */
+export const TransitionJiraIssueParams = zod.object({
+  key: zod.coerce.string(),
+});
+
+export const TransitionJiraIssueBody = zod.object({
+  transitionId: zod.string(),
+});
+
+export const TransitionJiraIssueResponse = zod.object({
+  success: zod.boolean(),
+});
+
+/**
  * @summary Get Jira tickets assigned to the current user (default view, no search)
  */
 export const GetMyJiraTicketsResponseItem = zod.object({
@@ -149,26 +374,36 @@ export const GetMyJiraTicketsResponseItem = zod.object({
   issueType: zod.string(),
   priority: zod.string().optional(),
   updated: zod.string().optional(),
+  storyPoints: zod.number().nullish(),
+  sprint: zod.string().nullish(),
+  parentKey: zod.string().nullish(),
+  parentSummary: zod.string().nullish(),
 });
 export const GetMyJiraTicketsResponse = zod.array(GetMyJiraTicketsResponseItem);
 
 /**
  * @summary Get pull requests authored by the current user, grouped by state
  */
-export const GetMyBitbucketPRsResponseItem = zod.object({
-  id: zod.number(),
-  title: zod.string(),
-  state: zod.string().describe("OPEN, MERGED, DECLINED, SUPERSEDED"),
-  repo: zod.string(),
-  sourceBranch: zod.string().optional(),
-  destBranch: zod.string().optional(),
-  createdOn: zod.string().optional(),
-  updatedOn: zod.string().optional(),
-  link: zod.string().optional(),
+export const GetMyBitbucketPRsResponse = zod.object({
+  prs: zod.array(
+    zod.object({
+      id: zod.number(),
+      title: zod.string(),
+      state: zod.string().describe("OPEN, MERGED, DECLINED, SUPERSEDED"),
+      repo: zod.string(),
+      sourceBranch: zod.string().optional(),
+      destBranch: zod.string().optional(),
+      createdOn: zod.string().optional(),
+      updatedOn: zod.string().optional(),
+      link: zod.string().optional(),
+    }),
+  ),
+  fetchErrors: zod
+    .array(zod.string())
+    .describe(
+      "Per-state errors if some states failed to fetch (e.g. scope missing)",
+    ),
 });
-export const GetMyBitbucketPRsResponse = zod.array(
-  GetMyBitbucketPRsResponseItem,
-);
 
 /**
  * @summary Get active Basecamp todo lists
@@ -182,11 +417,61 @@ export const GetBasecampTodoListsResponse = zod.array(
 );
 
 /**
+ * @summary Get aggregated workload analytics for a week or month
+ */
+export const getAnalyticsQueryRangeDefault = `week`;
+
+export const GetAnalyticsQueryParams = zod.object({
+  range: zod.enum(["week", "month"]).default(getAnalyticsQueryRangeDefault),
+  date: zod.coerce
+    .string()
+    .optional()
+    .describe(
+      "Any date within the desired range (YYYY-MM-DD), defaults to today",
+    ),
+});
+
+export const GetAnalyticsResponse = zod.object({
+  range: zod.string(),
+  startDate: zod.string(),
+  endDate: zod.string(),
+  totalHours: zod.number(),
+  byTicket: zod.array(
+    zod.object({
+      ticket: zod.string().optional(),
+      hours: zod.number().optional(),
+    }),
+  ),
+  byDay: zod.array(
+    zod.object({
+      date: zod.string().optional(),
+      hours: zod.number().optional(),
+    }),
+  ),
+  byHour: zod.array(
+    zod.object({
+      hour: zod.number().optional(),
+      count: zod.number().optional(),
+    }),
+  ),
+});
+
+/**
  * @summary Get current app settings
  */
 export const GetSettingsResponse = zod.object({
   basecampTodoListIds: zod.array(zod.string()),
+  basecampPermanentListIds: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Non-sprint Basecamp lists (e.g. Team Training) that are never pruned",
+    ),
   emailRecipients: zod.string(),
+  emailCc: zod
+    .string()
+    .optional()
+    .describe("Comma-separated CC email addresses"),
   emailGreeting: zod
     .string()
     .optional()
@@ -195,10 +480,9 @@ export const GetSettingsResponse = zod.object({
     .string()
     .optional()
     .describe("Multi-line closing signature block"),
-  gmailUser: zod.string(),
-  jiraBaseUrl: zod.string(),
-  jiraUserEmail: zod.string(),
-  bitbucketUsername: zod.string(),
+  workdayStart: zod.string().describe("Workday start time, HH:MM"),
+  workdayEnd: zod.string().describe("Workday end time, HH:MM"),
+  targetHoursPerDay: zod.number().describe("Target logged hours per day"),
 });
 
 /**
@@ -206,14 +490,29 @@ export const GetSettingsResponse = zod.object({
  */
 export const UpdateSettingsBody = zod.object({
   basecampTodoListIds: zod.array(zod.string()).optional(),
+  basecampPermanentListIds: zod.array(zod.string()).optional(),
   emailRecipients: zod.string().optional(),
+  emailCc: zod.string().optional(),
   emailGreeting: zod.string().optional(),
   emailSignature: zod.string().optional(),
+  workdayStart: zod.string().optional(),
+  workdayEnd: zod.string().optional(),
+  targetHoursPerDay: zod.number().optional(),
 });
 
 export const UpdateSettingsResponse = zod.object({
   basecampTodoListIds: zod.array(zod.string()),
+  basecampPermanentListIds: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "Non-sprint Basecamp lists (e.g. Team Training) that are never pruned",
+    ),
   emailRecipients: zod.string(),
+  emailCc: zod
+    .string()
+    .optional()
+    .describe("Comma-separated CC email addresses"),
   emailGreeting: zod
     .string()
     .optional()
@@ -222,8 +521,62 @@ export const UpdateSettingsResponse = zod.object({
     .string()
     .optional()
     .describe("Multi-line closing signature block"),
-  gmailUser: zod.string(),
-  jiraBaseUrl: zod.string(),
-  jiraUserEmail: zod.string(),
-  bitbucketUsername: zod.string(),
+  workdayStart: zod.string().describe("Workday start time, HH:MM"),
+  workdayEnd: zod.string().describe("Workday end time, HH:MM"),
+  targetHoursPerDay: zod.number().describe("Target logged hours per day"),
+});
+
+/**
+ * @summary Get configuration and connection status for all integrated services
+ */
+export const GetServicesStatusResponse = zod.object({
+  services: zod.array(
+    zod.object({
+      id: zod
+        .string()
+        .describe(
+          "Service identifier (gmail, jira, bitbucket, basecamp, groq)",
+        ),
+      configured: zod
+        .boolean()
+        .describe("Whether all required credentials are present"),
+      connected: zod
+        .boolean()
+        .describe("Whether the last live connection test succeeded"),
+      connectionMessage: zod
+        .string()
+        .describe("Human-readable connection status message"),
+      fields: zod
+        .record(zod.string(), zod.string())
+        .describe("Non-secret display fields (e.g. user email, base URL)"),
+    }),
+  ),
+});
+
+/**
+ * @summary Save encrypted credentials for a service and test the connection
+ */
+export const SaveServiceCredentialsParams = zod.object({
+  service: zod.enum(["gmail", "jira", "bitbucket", "basecamp", "groq"]),
+});
+
+export const SaveServiceCredentialsBody = zod
+  .record(zod.string(), zod.string())
+  .describe("Key\/value map of credential fields for the service");
+
+export const SaveServiceCredentialsResponse = zod.object({
+  success: zod.boolean(),
+  message: zod.string(),
+});
+
+/**
+ * @summary Test the live connection for a service without saving credentials
+ */
+export const TestServiceConnectionParams = zod.object({
+  service: zod.enum(["gmail", "jira", "bitbucket", "basecamp", "groq"]),
+});
+
+export const TestServiceConnectionResponse = zod.object({
+  success: zod.boolean(),
+  message: zod.string(),
 });

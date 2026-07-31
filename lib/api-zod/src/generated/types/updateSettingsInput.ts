@@ -8,7 +8,12 @@
 
 export interface UpdateSettingsInput {
   basecampTodoListIds?: string[];
+  basecampPermanentListIds?: string[];
   emailRecipients?: string;
+  emailCc?: string;
   emailGreeting?: string;
   emailSignature?: string;
+  workdayStart?: string;
+  workdayEnd?: string;
+  targetHoursPerDay?: number;
 }

@@ -19,6 +19,7 @@ import type {
 const EMPTY_TICKETS: JiraTicketDetail[] = [];
 const EMPTY_COMMITS: BitbucketCommit[] = [];
 const EMPTY_PRS: BitbucketPR[] = [];
+const EMPTY_ERRORS: string[] = [];
 
 /**
  * Hook to manage integrations data fetching.
@@ -54,11 +55,24 @@ export function useIntegrationsHooks(date: string, jiraQuery: string) {
   return {
     jiraTickets: jiraQueryData.data ?? EMPTY_TICKETS,
     isJiraLoading: jiraQueryData.isLoading && jiraQueryData.fetchStatus !== 'idle',
+    isJiraError: jiraQueryData.isError,
+    refetchJira: jiraQueryData.refetch,
+
     myJiraTickets: myJiraTicketsData.data ?? EMPTY_TICKETS,
     isMyJiraLoading: myJiraTicketsData.isLoading,
+    // A broken Jira token must read as an error, not as "no tickets assigned to you".
+    isMyJiraError: myJiraTicketsData.isError,
+    refetchMyJira: myJiraTicketsData.refetch,
+
     bitbucketCommits: bitbucketQueryData.data ?? EMPTY_COMMITS,
     isBitbucketLoading: bitbucketQueryData.isLoading,
-    myBitbucketPRs: myBitbucketPRsData.data ?? EMPTY_PRS,
+    isBitbucketError: bitbucketQueryData.isError,
+    refetchBitbucketCommits: bitbucketQueryData.refetch,
+
+    myBitbucketPRs: myBitbucketPRsData.data?.prs ?? EMPTY_PRS,
+    bitbucketPRFetchErrors: myBitbucketPRsData.data?.fetchErrors ?? EMPTY_ERRORS,
     isMyBitbucketPRsLoading: myBitbucketPRsData.isLoading,
+    isMyBitbucketPRsError: myBitbucketPRsData.isError,
+    refetchMyBitbucketPRs: myBitbucketPRsData.refetch,
   };
 }
