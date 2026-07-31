@@ -5,7 +5,11 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Pinned (not windows-latest): GitHub's newer windows-latest image ships a
+    # Visual Studio build whose version string ("18") older node-gyp can't
+    # parse, so it reports "could not find a version of Visual Studio 2017 or
+    # newer" even though VS is present. windows-2022 doesn't have this issue.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
