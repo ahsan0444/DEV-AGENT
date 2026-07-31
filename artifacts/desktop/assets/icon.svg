@@ -1,0 +1,23 @@
+<svg width="1024" height="1024" viewBox="0 0 36 36" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="da-bg" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#160d2e"/>
+      <stop offset="1" stop-color="#080814"/>
+    </linearGradient>
+    <linearGradient id="da-sym" x1="4" y1="8" x2="32" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d8b4fe"/>
+      <stop offset="0.5" stop-color="#a78bfa"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <filter id="da-glow">
+      <feGaussianBlur stdDeviation="1" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="36" height="36" rx="8" fill="url(#da-bg)"/>
+  <rect x="0.5" y="0.5" width="35" height="35" rx="7.5" stroke="#7c3aed" stroke-opacity="0.2" stroke-width="1" fill="none"/>
+  <g filter="url(#da-glow)">
+    <polyline points="7,11 15,18 7,25" stroke="url(#da-sym)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <line x1="18" y1="24" x2="29" y2="24" stroke="url(#da-sym)" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+</svg>

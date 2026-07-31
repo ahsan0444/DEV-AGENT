@@ -1,0 +1,34 @@
+{
+  "name": "@workspace/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.mjs",
+  "scripts": {
+    "build:renderer": "cross-env BASE_PATH=/ FRONTEND_PORT=3000 PORT=5001 pnpm --filter @workspace/devlog run build",
+    "build:main": "node ./build.mjs",
+    "build": "pnpm run build:renderer && pnpm run build:main",
+    "dev": "node ./build.mjs --watch & electron .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package:mac": "pnpm run build && electron-builder --mac --dir",
+    "package:mac:dmg": "pnpm run build && electron-builder --mac",
+    "package:win": "pnpm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "@workspace/api-server": "workspace:*",
+    "better-sqlite3": "^12.4.1",
+    "pino": "^9",
+    "thread-stream": "3.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@electron/rebuild": "^4.0.1",
+    "cross-env": "^10.1.0",
+    "electron": "^38.4.0",
+    "electron-builder": "^26.0.19",
+    "esbuild": "0.27.3",
+    "esbuild-plugin-pino": "^2.3.3",
+    "pino-pretty": "^13",
+    "typescript": "~5.9.2"
+  }
+}

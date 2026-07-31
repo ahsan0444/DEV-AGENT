@@ -1,0 +1,45 @@
+appId: com.devagent.app
+productName: DevAgent
+directories:
+  output: release
+  buildResources: assets
+
+# No auto-update/publish target configured yet — without this, electron-builder
+# tries to infer a GitHub publish config from package.json and crashes.
+publish: null
+
+files:
+  - dist/**/*
+  - package.json
+
+# Native modules can't be loaded from inside an .asar archive.
+asarUnpack:
+  - "**/*.node"
+
+# Copied alongside the app bundle, read at runtime via process.resourcesPath
+# (see src/main.ts) — the built frontend and the SQLite schema migrations.
+extraResources:
+  - from: ../devlog/dist/public
+    to: devlog-dist
+  - from: ../../lib/db/migrations-sqlite
+    to: migrations-sqlite
+
+mac:
+  icon: assets/icon.icns
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+win:
+  icon: assets/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

@@ -677,13 +677,13 @@ function EntryRow({ row, showDateField, isChecked, issues, onToggle, onChange, o
           onChange={onToggle}
           className="mt-1.5 accent-violet-500 w-3.5 h-3.5 shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
         />
-        {/* Scrolls horizontally on narrow screens instead of overlapping — the fixed
-            column widths below are tuned for desktop density and don't shrink. */}
-        <div className="flex-1 min-w-0 overflow-x-auto">
-          <div className="flex items-center gap-2 min-w-max">
+        {/* Below sm: horizontal scroll instead of overlapping (fixed column widths,
+            bounded description). At sm+: description flexes to fill the row. */}
+        <div className="flex-1 min-w-0 overflow-x-auto sm:overflow-visible">
+          <div className="flex items-center gap-2 min-w-max sm:min-w-0">
             <div
-              className={`grid gap-1.5 items-center ${
-                showDateField ? "grid-cols-[6rem_5rem_5rem_7rem_10rem]" : "grid-cols-[5rem_5rem_7rem_10rem]"
+              className={`grid gap-1.5 items-center flex-1 min-w-0 ${
+                showDateField ? "grid-cols-[6rem_5rem_5rem_7rem_10rem] sm:grid-cols-[6rem_5rem_5rem_7rem_1fr]" : "grid-cols-[5rem_5rem_7rem_10rem] sm:grid-cols-[5rem_5rem_7rem_1fr]"
               }`}
             >
               {showDateField && (
