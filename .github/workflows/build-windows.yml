@@ -5,11 +5,7 @@ on:
 
 jobs:
   build:
-    # Pinned (not windows-latest): GitHub's newer windows-latest image ships a
-    # Visual Studio build whose version string ("18") older node-gyp can't
-    # parse, so it reports "could not find a version of Visual Studio 2017 or
-    # newer" even though VS is present. windows-2022 doesn't have this issue.
-    runs-on: windows-2022
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -19,7 +15,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 18
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
