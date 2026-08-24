@@ -28,7 +28,7 @@ import { useIntegrationsHooks } from "@/hooks/use-integrations";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
-import { useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue } from "@workspace/api-client-react/src/generated/api";
+import { useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue, useReconstructDay } from "@workspace/api-client-react/src/generated/api";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
@@ -42,7 +42,7 @@ import { BulkImportModal } from "@/components/bulk-import-modal";
 import { BasecampSyncModal } from "@/components/basecamp-sync-modal";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
-  Send, Search, GripVertical, ChevronsRight,
+  Send, Search, GripVertical, ChevronsRight, GitCommit,
   Copy, Check, FastForward, PanelRightClose, PanelRightOpen,
   Flame, TrendingUp, Activity, Mic2, Loader2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
   Circle, PlusCircle
@@ -52,7 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import type { TimeEntry, JiraTicketDetail, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
+import type { TimeEntry, JiraTicketDetail, ParsedBulkEntry, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
 
 // Drag-and-drop imports from @dnd-kit
 import {
@@ -375,6 +375,12 @@ export default function DailyLog() {
   // Bulk import + Basecamp sync modals
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bcSyncOpen, setBcSyncOpen] = useState(false);
+
+  // "Reconstruct Day" — drafts entries from git commits, then reuses the
+  // Bulk Import modal's review/edit/save flow (see BulkImportModal's
+  // initialEntries prop) instead of building a parallel review UI.
+  const [reconstructedEntries, setReconstructedEntries] = useState<ParsedBulkEntry[] | undefined>(undefined);
+  const { mutate: reconstructDay, isPending: isReconstructing } = useReconstructDay();
 
   // Minute-granularity clock for workdayStatus below — that only ever compares
   // hour/minute, so ticking it every second (like the header's LiveClock)
@@ -722,6 +728,35 @@ export default function DailyLog() {
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBulkImportOpen(true)}>
                       <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                       Bulk import logs
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="text-xs cursor-pointer gap-2"
+                      disabled={isReconstructing}
+                      onClick={() => {
+                        setReconstructedEntries(undefined);
+                        reconstructDay(
+                          { data: { date: dateStr } },
+                          {
+                            onSuccess: (result) => {
+                              if (result.count === 0) {
+                                toast({ title: "No commits found", description: `No git commits found for ${dateStr}.` });
+                                return;
+                              }
+                              setReconstructedEntries(result.entries);
+                              setBulkImportOpen(true);
+                            },
+                            onError: (err: any) =>
+                              toast({
+                                title: "Couldn't reconstruct day",
+                                description: err?.response?.data?.error || err?.message || "Try again.",
+                                variant: "destructive",
+                              }),
+                          }
+                        );
+                      }}
+                    >
+                      {isReconstructing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCommit className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />}
+                      Reconstruct day (git)
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBcSyncOpen(true)}>
                       <RefreshCw className="w-3.5 h-3.5 text-green-600 dark:text-green-400" />
@@ -1130,15 +1165,19 @@ export default function DailyLog() {
         submitResult={submitResult}
       />
 
-      {/* ══ Bulk Import Modal ══════════════════════════════ */}
+      {/* ══ Bulk Import Modal (also used for Reconstruct Day's review step) ══ */}
       <BulkImportModal
         isOpen={bulkImportOpen}
-        onClose={() => setBulkImportOpen(false)}
+        onClose={() => {
+          setBulkImportOpen(false);
+          setReconstructedEntries(undefined);
+        }}
         onImported={() => {
           // Don't close here — the modal shows its own "done" summary phase
           // and closes itself (via onClose) once the user dismisses it.
           // entries will auto-refetch via react-query invalidation
         }}
+        initialEntries={reconstructedEntries}
       />
 
       {/* ══ Basecamp Sync Modal ═════════════════════════════ */}

@@ -37,6 +37,7 @@ export * from "./jiraTransitionsResponse";
 export * from "./listEntriesParams";
 export * from "./parsedBulkEntry";
 export * from "./recentTicketsResponse";
+export * from "./reconstructDayBody";
 export * from "./saveServiceCredentialsInput";
 export * from "./searchJiraTicketsParams";
 export * from "./servicesStatusResponse";

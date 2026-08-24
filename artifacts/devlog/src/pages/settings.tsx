@@ -28,7 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ServiceConfigModal } from "@/components/service-config-modal";
 import {
   Settings2, Save, Mail, ExternalLink, Layers, Zap, Clock, Type,
-  CheckCircle, AlertCircle, XCircle, RefreshCw, Settings, WifiOff, Loader2,
+  CheckCircle, AlertCircle, XCircle, RefreshCw, Settings, WifiOff, Loader2, GitCommit,
 } from "lucide-react";
 import type { ServiceStatus } from "@workspace/api-client-react/src/generated/api.schemas";
 
@@ -74,6 +74,7 @@ const settingsSchema = z.object({
   workdayStart: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   workdayEnd: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   targetHoursPerDay: z.coerce.number().min(1, "Must be at least 1").max(24, "Must be 24 or less"),
+  gitReposRoot: z.string().optional(),
 });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
@@ -320,6 +321,7 @@ export default function SettingsPage() {
       workdayStart: "09:00",
       workdayEnd: "17:00",
       targetHoursPerDay: 8,
+      gitReposRoot: "",
     },
   });
 
@@ -336,6 +338,7 @@ export default function SettingsPage() {
         workdayStart: settings.workdayStart || "09:00",
         workdayEnd: settings.workdayEnd || "17:00",
         targetHoursPerDay: settings.targetHoursPerDay ?? 8,
+        gitReposRoot: settings.gitReposRoot || "",
       });
     }
   }, [settings, form]);
@@ -351,6 +354,7 @@ export default function SettingsPage() {
       workdayStart: data.workdayStart,
       workdayEnd: data.workdayEnd,
       targetHoursPerDay: data.targetHoursPerDay,
+      gitReposRoot: data.gitReposRoot || "",
     });
   };
 
@@ -610,6 +614,26 @@ export default function SettingsPage() {
                             )}
                           />
                         </div>
+                      </FormSection>
+
+                      <FormSection
+                        icon={GitCommit}
+                        title="Reconstruct Day"
+                        description='Folder to scan for git repos when drafting entries from your commits (Daily Log → ⋯ → "Reconstruct day"). Left blank, that feature is unavailable.'
+                      >
+                        <FormField
+                          control={form.control}
+                          name="gitReposRoot"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="text-xs text-foreground/80 uppercase tracking-wider">Repos Folder</FormLabel>
+                              <FormControl>
+                                <Input placeholder="/Users/you/Projects" {...field} className="text-sm font-mono" />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
                       </FormSection>
 
                       <FormSection icon={Layers} title="Basecamp lists" description="Which sprint/permanent todo lists this app writes to.">

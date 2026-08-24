@@ -110,6 +110,8 @@ export interface AppSettings {
   workdayEnd: string;
   /** Target logged hours per day */
   targetHoursPerDay: number;
+  /** Local folder scanned for git repos, used by "Reconstruct Day" */
+  gitReposRoot?: string;
 }
 
 export interface UpdateSettingsInput {
@@ -122,6 +124,7 @@ export interface UpdateSettingsInput {
   workdayStart?: string;
   workdayEnd?: string;
   targetHoursPerDay?: number;
+  gitReposRoot?: string;
 }
 
 export interface RecentTicketsResponse {
@@ -314,6 +317,10 @@ export type ValidateDayBody = {
 
 export type BulkParseEntriesBody = {
   text: string;
+};
+
+export type ReconstructDayBody = {
+  date: string;
 };
 
 export type BasecampCompareParams = {

@@ -15,6 +15,9 @@
  *   POST   /api/entries/weekly-summary          — generate weekly summary for a date range
  *   POST   /api/entries/validate-day            — AI anomaly detection for a day's entries
  *   POST   /api/entries/submit-day              — end-of-day: email + Basecamp sync
+ *   POST   /api/entries/bulk-parse              — parse free-form log text (dry-run)
+ *   POST   /api/entries/bulk-import             — parse/save entries (text or pre-parsed)
+ *   POST   /api/entries/reconstruct-day         — draft entries from that day's git commits
  */
 
 import { Router } from "express";
@@ -24,7 +27,13 @@ import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { getCredential } from "../lib/credentials.js";
+
+const execFileAsync = promisify(execFile);
 
 const router = Router();
 
@@ -475,6 +484,197 @@ router.post("/bulk-parse", async (req, res) => {
 
   const { entries, unparsed } = parseBulkLogText(parsed.data.text);
   res.json({ entries, count: entries.length, unparsed });
+});
+
+// ─────────────────────────────────────────────────────────
+// POST /api/entries/reconstruct-day
+//
+// Drafts time entries for a date from that day's git commits (the user's
+// own, across every repo under the configured git-repos folder) — same
+// preview-before-save shape as bulk-parse, so the frontend reuses the Bulk
+// Import review UI as-is. No AI, no external API is required for the core
+// signal; Groq only polishes the wording of each drafted description
+// (falls back to the raw commit subject if Groq isn't configured/fails).
+// ─────────────────────────────────────────────────────────
+
+interface RawCommit { hash: string; timestamp: number; subject: string; repo: string }
+
+const RECONSTRUCT_GAP_MS = 45 * 60 * 1000;   // new block if idle > 45min
+const RECONSTRUCT_BUFFER_MS = 15 * 60 * 1000; // minutes appended after last commit in a block
+const RECONSTRUCT_MIN_BLOCK_MS = 15 * 60 * 1000;
+const RECONSTRUCT_MAX_DEPTH = 3;
+
+/** Finds every git repo under `root`, skipping node_modules/dotfiles, without descending past a repo's own root. */
+async function findGitRepos(root: string, depth = 0): Promise<string[]> {
+  if (depth > RECONSTRUCT_MAX_DEPTH) return [];
+  let entries;
+  try {
+    entries = await fs.readdir(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  if (entries.some(e => e.isDirectory() && e.name === ".git")) return [root];
+
+  const subRepos = await Promise.all(
+    entries
+      .filter(e => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith("."))
+      .map(e => findGitRepos(path.join(root, e.name), depth + 1))
+  );
+  return subRepos.flat();
+}
+
+async function getGitAuthorEmail(): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync("git", ["config", "--get", "user.email"]);
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function getCommitsForDay(repoPath: string, authorEmail: string, date: string): Promise<RawCommit[]> {
+  try {
+    const { stdout } = await execFileAsync("git", [
+      "log", "--all",
+      `--author=${authorEmail}`,
+      `--since=${date} 00:00:00`,
+      `--until=${date} 23:59:59`,
+      "--pretty=format:%H|%at|%s",
+    ], { cwd: repoPath, maxBuffer: 10 * 1024 * 1024 });
+    if (!stdout.trim()) return [];
+    return stdout.trim().split("\n").map(line => {
+      const [hash, ts, ...rest] = line.split("|");
+      return { hash, timestamp: Number(ts) * 1000, subject: rest.join("|"), repo: path.basename(repoPath) };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function extractTicketFromSubject(subject: string): string {
+  const m = subject.match(/\b([A-Z]+-\d+)\b/);
+  return m ? m[1] : "UNSPECIFIED";
+}
+
+/** Groups commits into work sessions: same detected ticket + no gap over 45min. */
+function groupCommits(commits: RawCommit[]): RawCommit[][] {
+  const sorted = [...commits].sort((a, b) => a.timestamp - b.timestamp);
+  const groups: RawCommit[][] = [];
+  for (const c of sorted) {
+    const last = groups.at(-1);
+    const lastCommit = last?.at(-1);
+    const sameTicket = lastCommit && extractTicketFromSubject(lastCommit.subject) === extractTicketFromSubject(c.subject);
+    const withinGap = lastCommit && (c.timestamp - lastCommit.timestamp) <= RECONSTRUCT_GAP_MS;
+    if (last && sameTicket && withinGap) {
+      last.push(c);
+    } else {
+      groups.push([c]);
+    }
+  }
+  return groups;
+}
+
+function formatHHMM(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function roundDownTo5Min(ms: number): number {
+  const d = new Date(ms);
+  d.setSeconds(0, 0);
+  d.setMinutes(Math.floor(d.getMinutes() / 5) * 5);
+  return d.getTime();
+}
+
+async function polishCommitDescription(subjects: string[], groqKey: string): Promise<string | null> {
+  try {
+    const prompt = `You are writing a brief entry for a professional software engineer's daily work log.
+
+Commits from this work session:
+${subjects.map(s => `- ${s}`).join("\n")}
+
+Rewrite as a single concise professional sentence (max 15 words). Be specific about the technical work. Do not add fluff. Output ONLY the sentence.`;
+
+    const { default: Groq } = await import("groq-sdk") as any;
+    const client = new Groq({ apiKey: groqKey });
+    const completion = await client.chat.completions.create({
+      model: "openai/gpt-oss-20b",
+      max_tokens: 300,
+      temperature: 0.3,
+      reasoning_effort: "low",
+      messages: [{ role: "user", content: prompt }],
+    });
+    return completion.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+router.post("/reconstruct-day", async (req, res) => {
+  const schema = z.object({ date: z.string() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  const { date } = parsed.data;
+
+  const [reposRootRow] = await db.select().from(settingsTable).where(eq(settingsTable.key, "gitReposRoot"));
+  const reposRoot = reposRootRow?.value;
+  if (!reposRoot) {
+    return res.status(503).json({ error: "Set a git repos folder in Settings first" });
+  }
+
+  const authorEmail = await getGitAuthorEmail();
+  if (!authorEmail) {
+    return res.status(503).json({ error: "Could not determine your git author email — run `git config --global user.email you@example.com`" });
+  }
+
+  let repos: string[];
+  try {
+    repos = await findGitRepos(reposRoot);
+  } catch (err) {
+    req.log.error(err);
+    return res.status(500).json({ error: "Could not scan the git repos folder" });
+  }
+  if (repos.length === 0) {
+    return res.json({ entries: [], count: 0 });
+  }
+
+  const allCommits = (await Promise.all(repos.map(r => getCommitsForDay(r, authorEmail, date)))).flat();
+  if (allCommits.length === 0) {
+    return res.json({ entries: [], count: 0 });
+  }
+
+  const groups = groupCommits(allCommits);
+  const groqKey = await getCredential("groq.apiKey", "GROQ_API_KEY");
+
+  const entries: ParsedBulkEntry[] = [];
+  let cursorMs: number | null = null;
+  for (const group of groups) {
+    const rawStartMs = roundDownTo5Min(group[0].timestamp);
+    const startMs = cursorMs !== null ? Math.max(cursorMs, rawStartMs) : rawStartMs;
+    let endMs = Math.max(group.at(-1)!.timestamp + RECONSTRUCT_BUFFER_MS, startMs + RECONSTRUCT_MIN_BLOCK_MS);
+    cursorMs = endMs;
+
+    const startTime = formatHHMM(startMs);
+    const endTime = formatHHMM(endMs);
+    const durationHours = calcDuration(startTime, endTime);
+    if (durationHours <= 0) continue; // day rolled past midnight — drop rather than emit a bogus row
+
+    const subjects = group.map(c => c.subject);
+    const description = (groqKey ? await polishCommitDescription(subjects, groqKey) : null)
+      ?? subjects[0].replace(/^[A-Za-z]+-\d+\s*[:\-]?\s*/i, "").trim()
+      ?? subjects[0];
+
+    entries.push({
+      date,
+      startTime,
+      endTime,
+      ticketId: extractTicketFromSubject(group[0].subject),
+      description,
+      durationHours,
+    });
+  }
+
+  res.json({ entries, count: entries.length });
 });
 
 // ─────────────────────────────────────────────────────────

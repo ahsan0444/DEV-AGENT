@@ -9,6 +9,7 @@
  *   emailRecipients      — comma-separated list of recipient emails
  *   emailGreeting        — email opening line (e.g. "AOA Sir,")
  *   emailSignature       — closing signature block (multi-line)
+ *   gitReposRoot         — local folder scanned for git repos ("Reconstruct Day")
  *
  * Service credentials (tokens, passwords) are stored encrypted via credentials.ts.
  */
@@ -70,7 +71,7 @@ function parseJsonIds(raw: string | null, fallback: string[]): string[] {
 // GET /api/settings
 router.get("/", async (req, res) => {
   try {
-    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours] = await Promise.all([
+    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot] = await Promise.all([
       getSetting("basecampTodoListIds"),
       getSetting("basecampPermanentListIds"),
       getSetting("emailRecipients"),
@@ -80,6 +81,7 @@ router.get("/", async (req, res) => {
       getSetting("workdayStart"),
       getSetting("workdayEnd"),
       getSetting("targetHoursPerDay"),
+      getSetting("gitReposRoot"),
     ]);
 
     res.json({
@@ -92,6 +94,7 @@ router.get("/", async (req, res) => {
       workdayStart: storedWorkdayStart ?? DEFAULT_WORKDAY_START,
       workdayEnd: storedWorkdayEnd ?? DEFAULT_WORKDAY_END,
       targetHoursPerDay: Number(storedTargetHours ?? DEFAULT_TARGET_HOURS),
+      gitReposRoot: storedGitReposRoot ?? "",
     });
   } catch (err) {
     req.log.error(err);
@@ -111,6 +114,7 @@ router.put("/", async (req, res) => {
     workdayStart: z.string().regex(/^\d{2}:\d{2}$/).optional(),
     workdayEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
     targetHoursPerDay: z.number().min(1).max(24).optional(),
+    gitReposRoot: z.string().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
@@ -135,10 +139,12 @@ router.put("/", async (req, res) => {
       ops.push(setSetting("workdayEnd", parsed.data.workdayEnd));
     if (parsed.data.targetHoursPerDay !== undefined)
       ops.push(setSetting("targetHoursPerDay", String(parsed.data.targetHoursPerDay)));
+    if (parsed.data.gitReposRoot !== undefined)
+      ops.push(setSetting("gitReposRoot", parsed.data.gitReposRoot));
 
     await Promise.all(ops);
 
-    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours] = await Promise.all([
+    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot] = await Promise.all([
       getSetting("basecampTodoListIds"),
       getSetting("basecampPermanentListIds"),
       getSetting("emailRecipients"),
@@ -148,6 +154,7 @@ router.put("/", async (req, res) => {
       getSetting("workdayStart"),
       getSetting("workdayEnd"),
       getSetting("targetHoursPerDay"),
+      getSetting("gitReposRoot"),
     ]);
 
     res.json({
@@ -160,6 +167,7 @@ router.put("/", async (req, res) => {
       workdayStart: storedWorkdayStart ?? DEFAULT_WORKDAY_START,
       workdayEnd: storedWorkdayEnd ?? DEFAULT_WORKDAY_END,
       targetHoursPerDay: Number(storedTargetHours ?? DEFAULT_TARGET_HOURS),
+      gitReposRoot: storedGitReposRoot ?? "",
     });
   } catch (err) {
     req.log.error(err);

@@ -204,6 +204,27 @@ export const BulkImportEntriesResponse = zod.object({
 });
 
 /**
+ * @summary Draft time entries for a date from that day's local git commits
+ */
+export const ReconstructDayBody = zod.object({
+  date: zod.string(),
+});
+
+export const ReconstructDayResponse = zod.object({
+  entries: zod.array(
+    zod.object({
+      date: zod.string(),
+      startTime: zod.string(),
+      endTime: zod.string(),
+      ticketId: zod.string(),
+      description: zod.string(),
+      durationHours: zod.number(),
+    }),
+  ),
+  count: zod.number(),
+});
+
+/**
  * @summary Compare local entries vs Basecamp time entries for a date range
  */
 export const BasecampCompareQueryParams = zod.object({
@@ -440,6 +461,12 @@ export const GetSettingsResponse = zod.object({
   workdayStart: zod.string().describe("Workday start time, HH:MM"),
   workdayEnd: zod.string().describe("Workday end time, HH:MM"),
   targetHoursPerDay: zod.number().describe("Target logged hours per day"),
+  gitReposRoot: zod
+    .string()
+    .optional()
+    .describe(
+      'Local folder scanned for git repos, used by \"Reconstruct Day\"',
+    ),
 });
 
 /**
@@ -455,6 +482,7 @@ export const UpdateSettingsBody = zod.object({
   workdayStart: zod.string().optional(),
   workdayEnd: zod.string().optional(),
   targetHoursPerDay: zod.number().optional(),
+  gitReposRoot: zod.string().optional(),
 });
 
 export const UpdateSettingsResponse = zod.object({
@@ -481,6 +509,12 @@ export const UpdateSettingsResponse = zod.object({
   workdayStart: zod.string().describe("Workday start time, HH:MM"),
   workdayEnd: zod.string().describe("Workday end time, HH:MM"),
   targetHoursPerDay: zod.number().describe("Target logged hours per day"),
+  gitReposRoot: zod
+    .string()
+    .optional()
+    .describe(
+      'Local folder scanned for git repos, used by \"Reconstruct Day\"',
+    ),
 });
 
 /**

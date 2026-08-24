@@ -37,6 +37,11 @@ interface BulkImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImported: () => void;
+  /**
+   * Pre-drafted entries (e.g. from "Reconstruct Day") to review immediately —
+   * skips the paste phase and opens straight into the review grid.
+   */
+  initialEntries?: ParsedBulkEntry[];
 }
 
 // ─────────────────────────────────────────────────────────
@@ -137,7 +142,7 @@ function rowKey(row: Pick<DraftRow, "date" | "startTime" | "endTime" | "ticketId
   return `${row.date} ${row.startTime}–${row.endTime} ${row.ticketId}`;
 }
 
-export function BulkImportModal({ isOpen, onClose, onImported }: BulkImportModalProps) {
+export function BulkImportModal({ isOpen, onClose, onImported, initialEntries }: BulkImportModalProps) {
   const { toast } = useToast();
   const [phase, setPhase] = useState<"paste" | "review" | "done">("paste");
   const [text, setText] = useState("");
@@ -147,6 +152,18 @@ export function BulkImportModal({ isOpen, onClose, onImported }: BulkImportModal
   const [formatPanelOpen, setFormatPanelOpen] = useState(true);
   const [importResult, setImportResult] = useState<BulkImportResult | null>(null);
   const [expandedResult, setExpandedResult] = useState<"created" | "skipped" | "errors" | null>(null);
+  const [fromReconstruction, setFromReconstruction] = useState(false);
+
+  // Pre-drafted entries (from "Reconstruct Day") skip straight to review.
+  useEffect(() => {
+    if (!isOpen || !initialEntries) return;
+    const newRows: DraftRow[] = initialEntries.map(e => ({ ...e, id: nextRowId() }));
+    setRows(newRows);
+    setSelected(new Set(newRows.filter(r => validateRow(r, newRows).valid).map(r => r.id)));
+    setUnparsedLines([]);
+    setFromReconstruction(true);
+    setPhase("review");
+  }, [isOpen, initialEntries]);
 
   const { mutate: parse, isPending: isParsing } = useBulkParseEntries();
   const { mutate: importEntries, isPending: isImporting } = useBulkImportEntries();
@@ -228,6 +245,7 @@ export function BulkImportModal({ isOpen, onClose, onImported }: BulkImportModal
     setImportResult(null);
     setExpandedResult(null);
     setFormatPanelOpen(true);
+    setFromReconstruction(false);
     onClose();
   };
 
@@ -329,13 +347,15 @@ export function BulkImportModal({ isOpen, onClose, onImported }: BulkImportModal
         <DialogHeader className="shrink-0 px-6 py-4 border-b border-border space-y-0.5">
           <DialogTitle className="text-lg font-bold tracking-tight flex items-center gap-2">
             <FileText className="w-4 h-4 text-violet-600 dark:text-violet-400" />
-            Bulk Import Logs
+            {fromReconstruction ? "Reconstructed Day" : "Bulk Import Logs"}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
             {phase === "paste"
               ? "Paste your time log text below. Supports any date/time format."
               : phase === "review"
-              ? `Review ${rows.length} parsed row${rows.length === 1 ? "" : "s"} — uncheck any you don't want to import.`
+              ? fromReconstruction
+                ? `Drafted ${rows.length} entr${rows.length === 1 ? "y" : "ies"} from today's git commits — review before importing.`
+                : `Review ${rows.length} parsed row${rows.length === 1 ? "" : "s"} — uncheck any you don't want to import.`
               : "Import complete."}
           </DialogDescription>
         </DialogHeader>
