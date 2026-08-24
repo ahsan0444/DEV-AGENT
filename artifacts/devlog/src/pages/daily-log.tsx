@@ -314,6 +314,17 @@ function GapRow({ startTime, endTime, minutes, onLog }: { startTime: string; end
 // Main DailyLog page
 // ─────────────────────────────────────────────────────────
 
+// Ticks its own 1s interval in isolation, so the whole page doesn't
+// re-render every second just to update this one string.
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <>{format(now, "HH:mm:ss")}</>;
+}
+
 export default function DailyLog() {
   const { toast } = useToast();
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
@@ -374,10 +385,12 @@ export default function DailyLog() {
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bcSyncOpen, setBcSyncOpen] = useState(false);
 
-  // Live clock — ticks every second
-  const [currentTime, setCurrentTime] = useState(() => new Date());
+  // Minute-granularity clock for workdayStatus below — that only ever compares
+  // hour/minute, so ticking it every second (like the header's LiveClock)
+  // would re-render the whole page 60x more often than the value can change.
+  const [currentMinute, setCurrentMinute] = useState(() => new Date());
   useEffect(() => {
-    const id = setInterval(() => setCurrentTime(new Date()), 1000);
+    const id = setInterval(() => setCurrentMinute(new Date()), 60_000);
     return () => clearInterval(id);
   }, []);
 
@@ -450,7 +463,7 @@ export default function DailyLog() {
   const workdayStatus: { label: string; color: string; Icon: typeof Activity } | null = (() => {
     if (!isViewingToday || localEntries.length === 0) return null;
     if (totalHours >= targetHours) return { label: "Crushing it!", color: "text-green-500 dark:text-green-400", Icon: Flame };
-    const now = currentTime;
+    const now = currentMinute;
     const hourOfDay = now.getHours() + now.getMinutes() / 60;
     const expectedHours = Math.max(0, Math.min(targetHours, hourOfDay - workdayStartHour));
     if (expectedHours <= 0) return null;
@@ -489,17 +502,17 @@ export default function DailyLog() {
   }, [localEntries, workdayStart]);
 
   /** Hours per unique ticket — shown in header summary */
-  const hoursPerTicket = localEntries.reduce<Record<string, number>>((acc, e) => {
+  const hoursPerTicket = useMemo(() => localEntries.reduce<Record<string, number>>((acc, e) => {
     acc[e.ticketId] = (acc[e.ticketId] || 0) + e.durationHours;
     return acc;
-  }, {});
+  }, {}), [localEntries]);
 
-  const groupedMyTickets = myJiraTickets.reduce<Record<string, JiraTicketDetail[]>>((acc, t) => {
+  const groupedMyTickets = useMemo(() => myJiraTickets.reduce<Record<string, JiraTicketDetail[]>>((acc, t) => {
     const cat = t.statusCategory || "To Do";
     if (!acc[cat]) acc[cat] = [];
     acc[cat].push(t);
     return acc;
-  }, {});
+  }, {}), [myJiraTickets]);
 
   const groupedMyPRs = myBitbucketPRs.reduce<Record<string, BitbucketPR[]>>((acc, pr) => {
     const state = pr.state || "OPEN";
@@ -681,7 +694,7 @@ export default function DailyLog() {
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/30 border border-border shrink-0">
                   <Clock className="w-3 h-3 text-muted-foreground/60" />
                   <span className="font-mono text-xs text-muted-foreground tracking-widest tabular-nums">
-                    {format(currentTime, "HH:mm:ss")}
+                    <LiveClock />
                   </span>
                 </div>
 

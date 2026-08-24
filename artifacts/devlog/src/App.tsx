@@ -2,15 +2,20 @@
  * @file App.tsx
  * @description Root application component that sets up routing, query client, and context providers.
  */
+import { lazy, Suspense } from "react";
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import DailyLog from "@/pages/daily-log";
-import SettingsPage from "@/pages/settings";
-import AnalyticsPage from "@/pages/analytics";
 import NotFound from "@/pages/not-found";
+
+// Lazy-loaded so each route's dependencies (recharts, dnd-kit, framer-motion,
+// etc.) only load when that route is actually visited, instead of all being
+// bundled into the initial page load.
+const DailyLog = lazy(() => import("@/pages/daily-log"));
+const SettingsPage = lazy(() => import("@/pages/settings"));
+const AnalyticsPage = lazy(() => import("@/pages/analytics"));
 
 // Initialize react-query client with default options
 const queryClient = new QueryClient({
@@ -31,13 +36,15 @@ const queryClient = new QueryClient({
  */
 function Router() {
   return (
-    <Switch>
-      <Route path="/" component={DailyLog} />
-      <Route path="/settings" component={SettingsPage} />
-      <Route path="/analytics" component={AnalyticsPage} />
-      {/* Catch-all route for unknown paths */}
-      <Route component={NotFound} />
-    </Switch>
+    <Suspense fallback={null}>
+      <Switch>
+        <Route path="/" component={DailyLog} />
+        <Route path="/settings" component={SettingsPage} />
+        <Route path="/analytics" component={AnalyticsPage} />
+        {/* Catch-all route for unknown paths */}
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
   );
 }
 

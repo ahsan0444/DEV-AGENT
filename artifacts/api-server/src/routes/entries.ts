@@ -19,7 +19,7 @@
 
 import { Router } from "express";
 import { db, timeEntriesTable, settingsTable } from "@workspace/db";
-import { eq, gte, lte, and, inArray } from "drizzle-orm";
+import { eq, gte, lte, and, inArray, desc } from "drizzle-orm";
 import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
@@ -259,9 +259,13 @@ function setCachedSprintList(listId: string, data: CachedSprintList): void {
 router.get("/", async (req, res) => {
   try {
     const { date } = req.query;
+    // No frontend path currently omits `date` (see use-entries.ts), but this
+    // route has no auth boundary stopping someone from calling it without
+    // one — bound it so an unbounded scan can't become a real cost as
+    // time_entries grows over months.
     const rows = date && typeof date === "string"
       ? await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date))
-      : await db.select().from(timeEntriesTable);
+      : await db.select().from(timeEntriesTable).orderBy(desc(timeEntriesTable.date)).limit(2000);
 
     res.json(rows.map(r => ({
       id: r.id,
@@ -774,14 +778,17 @@ Rewrite as a single concise professional sentence (max 15 words). Be specific ab
     const { default: Groq } = await import("groq-sdk") as any;
     const client = new Groq({ apiKey: groqKey });
     const completion = await client.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
-      max_tokens: 60,
+      model: "openai/gpt-oss-20b",
+      max_tokens: 300,
       temperature: 0.3,
+      reasoning_effort: "low",
       messages: [{ role: "user", content: prompt }],
     });
     const text: string = completion.choices?.[0]?.message?.content?.trim();
     if (text) return res.json({ enhanced: text, aiEnhanced: true });
-  } catch { /* fall through */ }
+  } catch (err) {
+    req.log.warn({ err }, "Groq enhance-description call failed");
+  }
 
   res.json({ enhanced: description, aiEnhanced: false });
 });
@@ -834,14 +841,17 @@ Be concise and professional. Do not list raw ticket numbers. Output ONLY the thr
       const { default: Groq } = await import("groq-sdk") as any;
       const client = new Groq({ apiKey: groqKey });
       const completion = await client.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
-        max_tokens: 150,
+        model: "openai/gpt-oss-20b",
+        max_tokens: 400,
         temperature: 0.4,
+        reasoning_effort: "low",
         messages: [{ role: "user", content: prompt }],
       });
       const text: string = completion.choices?.[0]?.message?.content?.trim();
       if (text) return res.json({ standup: text, aiEnhanced: true });
-    } catch { /* fall through */ }
+    } catch (err) {
+      req.log.warn({ err }, "Groq standup call failed");
+    }
   }
 
   // Algorithmic fallback
@@ -921,9 +931,10 @@ Write a concise professional weekly summary (3-4 sentences MAX). Group related t
       const { default: Groq } = await import("groq-sdk") as any;
       const client = new Groq({ apiKey: groqKey });
       const completion = await client.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
-        max_tokens: 150,
+        model: "openai/gpt-oss-20b",
+        max_tokens: 400,
         temperature: 0.5,
+        reasoning_effort: "low",
         messages: [{ role: "user", content: prompt }],
       });
       const text: string = completion.choices?.[0]?.message?.content?.trim();
@@ -935,7 +946,9 @@ Write a concise professional weekly summary (3-4 sentences MAX). Group related t
         totalHours: parseFloat(totalHours.toFixed(1)),
         ticketBreakdown: sorted.map(([t, v]) => ({ ticket: t, hours: parseFloat(v.hours.toFixed(1)) })),
       });
-    } catch { /* fall through */ }
+    } catch (err) {
+      req.log.warn({ err }, "Groq weekly summary call failed");
+    }
   }
 
   // Algorithmic fallback
@@ -1087,14 +1100,17 @@ Output ONLY the 1-2 sentence summary. Nothing else.`;
       const { default: Groq } = await import("groq-sdk") as any;
       const client = new Groq({ apiKey: groqKey });
       const completion = await client.chat.completions.create({
-        model: "llama-3.3-70b-versatile",
-        max_tokens: 100,
+        model: "openai/gpt-oss-20b",
+        max_tokens: 300,
         temperature: 0.6 + (attempt % 3) * 0.1,
+        reasoning_effort: "low",
         messages: [{ role: "user", content: prompt }],
       });
       const text: string = completion.choices?.[0]?.message?.content?.trim();
       if (text) return { text, aiEnhanced: true };
-    } catch { /* fall through */ }
+    } catch (err) {
+      console.error("Groq summary-paragraph call failed:", err);
+    }
   }
 
   // ── Ollama (local) ─────────────────────────────────────────────────────────
@@ -1568,9 +1584,25 @@ router.post("/submit-day", async (req, res) => {
             // Primary: parse id from response body
             const bodyMatch = String(r.data).match(/<id[^>]*>(\d+)<\/id>/);
             // Fallback: extract id from Location header e.g. /todo_items/12345678.xml
-            const locationMatch = String(r.headers?.location ?? "").match(/\/(\d+)\.xml$/);
-            sprintListCache.delete(listId);
-            return bodyMatch?.[1] ?? locationMatch?.[1] ?? null;
+            const locationMatch = String(r.headers?.location ?? "").match(/\/(\d+)(?:\.\w+)?$/);
+            const newTodoId = bodyMatch?.[1] ?? locationMatch?.[1] ?? null;
+            // Append to the existing cache entry instead of dropping it — a second
+            // entry against this same freshly-created todo (common when splitting
+            // time on one ticket across the day) can then find it without an
+            // extra Basecamp round trip.
+            const existing = getCachedSprintList(listId);
+            if (existing && newTodoId) {
+              setCachedSprintList(listId, {
+                ...existing,
+                todos: [...existing.todos, {
+                  listId, todoId: newTodoId, content,
+                  assigneeId: assignToUser ? (userId ?? null) : null,
+                }],
+              });
+            } else {
+              sprintListCache.delete(listId);
+            }
+            return newTodoId;
           }
           return null;
         } catch {
@@ -1593,9 +1625,17 @@ router.post("/submit-day", async (req, res) => {
             { auth, headers: { "Content-Type": "application/xml" } }
           );
           if (r.status === 201) {
-            // Extract the new time entry ID from the response
-            const match = String(r.data).match(/<id[^>]*>(\d+)<\/id>/);
-            return match ? match[1] : "synced";
+            // Primary: parse id from response body. Fallback: Location header
+            // e.g. /time_entries/12345678.xml — Basecamp doesn't always echo
+            // the id in the body. Without this fallback we'd store the
+            // literal string "synced" instead of a real id, and later
+            // edit/delete cleanup would DELETE .../time_entries/synced.xml —
+            // a 404 that gets treated as "already gone," silently leaving
+            // the real entry behind while the app forgets about it (the
+            // actual cause of the duplicate-entries bug this was fixing).
+            const bodyMatch = String(r.data).match(/<id[^>]*>(\d+)<\/id>/);
+            const locationMatch = String(r.headers?.location ?? "").match(/\/(\d+)(?:\.\w+)?$/);
+            return bodyMatch?.[1] ?? locationMatch?.[1] ?? null;
           }
           return null;
         } catch {
