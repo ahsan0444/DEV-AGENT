@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DevAgent",
+  "version": "0.1.0",
+  "identifier": "com.devagent.app",
+  "build": {
+    "frontendDist": "../../devlog/dist/public"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": ["icons/icon.icns", "icons/icon.ico", "icons/icon.png"],
+    "category": "DeveloperTool"
+  }
+}
