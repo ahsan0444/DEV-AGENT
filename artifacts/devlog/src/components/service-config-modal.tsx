@@ -3,7 +3,7 @@
  * @description Per-service credential configuration dialog.
  *
  * Allows users to enter, test, and save credentials for any integrated service
- * (Gmail, Jira, Bitbucket, Basecamp, Groq) without touching .env or code.
+ * (Gmail, Jira, Basecamp, Groq) without touching .env or code.
  *
  * Fields are masked by default (password inputs) with show/hide toggle.
  * "Test Connection" dry-runs the typed values without saving them. "Save"
@@ -39,11 +39,6 @@ const SERVICE_FIELDS: Record<string, FieldDef[]> = {
     { key: "userEmail", label: "Jira Email", placeholder: "you@company.com", secret: false },
     { key: "apiToken", label: "API Token", placeholder: "ATATT3…", secret: true, hint: "Generate an API token", hintUrl: "https://id.atlassian.com/manage-profile/security/api-tokens" },
   ],
-  bitbucket: [
-    { key: "username", label: "Atlassian Email", placeholder: "you@company.com", secret: false, hint: "Must be your Atlassian account email — not your Bitbucket username. API tokens authenticate by email." },
-    { key: "appPassword", label: "API Token", placeholder: "ATBB…", secret: true, hint: "App passwords are deprecated — needs Pull requests: Read, Repositories: Read scopes", hintUrl: "https://bitbucket.org/account/settings/api-tokens/" },
-    { key: "workspace", label: "Workspace", placeholder: "your-team-workspace", secret: false, hint: "The slug from bitbucket.org/<workspace>/... — Bitbucket removed repo auto-discovery, so this is required." },
-  ],
   basecamp: [
     { key: "apiToken", label: "API Token", placeholder: "your-basecamp-api-token", secret: true, hint: "Find your token", hintUrl: "https://launchpad.37signals.com/integrations" },
     { key: "userId", label: "User ID", placeholder: "12345678", secret: false, hint: "Your numeric Basecamp Classic user ID" },
@@ -56,7 +51,6 @@ const SERVICE_FIELDS: Record<string, FieldDef[]> = {
 const SERVICE_LABELS: Record<string, string> = {
   gmail: "Gmail",
   jira: "Jira",
-  bitbucket: "Bitbucket",
   basecamp: "Basecamp",
   groq: "Groq AI",
 };

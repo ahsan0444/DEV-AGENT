@@ -47,12 +47,6 @@ const SERVICE_META: Record<string, { label: string; icon: React.ReactNode; color
     color: "text-blue-500 dark:text-blue-400",
     description: "Fetches your assigned tickets and validates ownership",
   },
-  bitbucket: {
-    label: "Bitbucket",
-    icon: <ExternalLink className="w-5 h-5" />,
-    color: "text-cyan-500 dark:text-cyan-400",
-    description: "Shows your commits and pull requests",
-  },
   basecamp: {
     label: "Basecamp",
     icon: <Layers className="w-5 h-5" />,

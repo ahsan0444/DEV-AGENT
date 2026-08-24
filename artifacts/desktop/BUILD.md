@@ -2,7 +2,7 @@
 
 This produces a real installable app (`.dmg` on macOS, `.exe` installer on
 Windows) that other developers can install and run — each on their own
-machine, with their own Jira/Bitbucket/Gmail/Basecamp credentials and their
+machine, with their own Jira/Gmail/Basecamp credentials and their
 own local SQLite database (no shared server, no Postgres to provision).
 
 This is different from `MAC_SETUP.md` at the repo root, which covers running

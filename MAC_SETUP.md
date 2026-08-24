@@ -48,10 +48,6 @@ EMAIL_RECIPIENTS=recipient@example.com
 JIRA_BASE_URL=https://yourorg.atlassian.net
 JIRA_USER_EMAIL=you@example.com
 JIRA_API_TOKEN=your_jira_api_token
-
-# Bitbucket
-BITBUCKET_USERNAME=yourusername
-BITBUCKET_APP_PASSWORD=your_bitbucket_app_password
 ```
 
 > **Important — Port 5000 is blocked on macOS:** macOS Ventura/Sonoma reserves port 5000 for AirPlay Receiver. Use `PORT=5001` (or any other free port) for the API server.
@@ -59,8 +55,6 @@ BITBUCKET_APP_PASSWORD=your_bitbucket_app_password
 > **Gmail App Password**: Go to your Google Account → Security → 2-Step Verification → App Passwords. Generate one for "Mail" / "Other (Custom name)".
 
 > **Jira API Token**: Go to https://id.atlassian.com/manage-profile/security/api-tokens → Create API token.
-
-> **Bitbucket App Password**: Go to Bitbucket → Personal Settings → App Passwords. Grant: Repositories (Read), Pull Requests (Read), Account (Read).
 
 > **Basecamp API Token**: Go to https://launchpad.37signals.com/integrations → Personal Access Token. Your User ID and Project ID are in the Basecamp URL when you open your project.
 

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: Api
   version: 0.1.0
-  description: DevLog API - Daily time tracking with Basecamp, Gmail, Jira and Bitbucket integrations
+  description: DevLog API - Daily time tracking with Basecamp, Gmail, and Jira integrations
 servers:
   - url: /api
     description: Base API path
@@ -337,30 +337,6 @@ paths:
                 items:
                   $ref: "#/components/schemas/JiraTicket"
 
-  /integrations/bitbucket/commits:
-    get:
-      operationId: getBitbucketCommits
-      tags: [integrations]
-      summary: Get recent Bitbucket commits
-      parameters:
-        - name: repo
-          in: query
-          schema:
-            type: string
-        - name: date
-          in: query
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Commits
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/BitbucketCommit"
-
   /integrations/jira/issue/{key}/transitions:
     get:
       operationId: getJiraTransitions
@@ -423,19 +399,6 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/JiraTicketDetail"
-
-  /integrations/bitbucket/my-prs:
-    get:
-      operationId: getMyBitbucketPRs
-      tags: [integrations]
-      summary: Get pull requests authored by the current user, grouped by state
-      responses:
-        "200":
-          description: PRs with optional partial fetch errors
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BitbucketPRsResponse"
 
   /integrations/basecamp/todo-lists:
     get:
@@ -531,7 +494,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [gmail, jira, bitbucket, basecamp, groq]
+            enum: [gmail, jira, basecamp, groq]
       requestBody:
         required: true
         content:
@@ -557,7 +520,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [gmail, jira, bitbucket, basecamp, groq]
+            enum: [gmail, jira, basecamp, groq]
       responses:
         "200":
           description: Connection test result
@@ -714,26 +677,6 @@ components:
         - status
         - issueType
 
-    BitbucketCommit:
-      type: object
-      properties:
-        hash:
-          type: string
-        message:
-          type: string
-        date:
-          type: string
-        repo:
-          type: string
-        author:
-          type: string
-      required:
-        - hash
-        - message
-        - date
-        - repo
-        - author
-
     BasecampTodoList:
       type: object
       properties:
@@ -781,50 +724,6 @@ components:
         - status
         - statusCategory
         - issueType
-
-    BitbucketPRsResponse:
-      type: object
-      properties:
-        prs:
-          type: array
-          items:
-            $ref: "#/components/schemas/BitbucketPR"
-        fetchErrors:
-          type: array
-          items:
-            type: string
-          description: Per-state errors if some states failed to fetch (e.g. scope missing)
-      required:
-        - prs
-        - fetchErrors
-
-    BitbucketPR:
-      type: object
-      properties:
-        id:
-          type: integer
-        title:
-          type: string
-        state:
-          type: string
-          description: "OPEN, MERGED, DECLINED, SUPERSEDED"
-        repo:
-          type: string
-        sourceBranch:
-          type: string
-        destBranch:
-          type: string
-        createdOn:
-          type: string
-        updatedOn:
-          type: string
-        link:
-          type: string
-      required:
-        - id
-        - title
-        - state
-        - repo
 
     AppSettings:
       type: object
@@ -1070,7 +969,7 @@ components:
       properties:
         id:
           type: string
-          description: Service identifier (gmail, jira, bitbucket, basecamp, groq)
+          description: Service identifier (gmail, jira, basecamp, groq)
         configured:
           type: boolean
           description: Whether all required credentials are present

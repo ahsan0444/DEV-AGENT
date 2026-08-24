@@ -5,7 +5,7 @@
  *
  * Layout:
  *   Left pane  — time entries list with drag-to-reorder, date navigation, stats
- *   Right pane — "Quick Add" panel with Jira tickets and Bitbucket PRs/commits
+ *   Right pane — "Quick Add" panel with your assigned Jira tickets
  *                (collapsible so you get more space when you don't need it)
  *
  * Key interactions:
@@ -37,15 +37,14 @@ import type { WeeklySummaryResult } from "@workspace/api-client-react/src/genera
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { BulkImportModal } from "@/components/bulk-import-modal";
 import { BasecampSyncModal } from "@/components/basecamp-sync-modal";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
-  Send, GitCommit, Search, GripVertical, GitPullRequest, ChevronsRight,
+  Send, Search, GripVertical, ChevronsRight,
   Copy, Check, FastForward, PanelRightClose, PanelRightOpen,
-  Flame, TrendingUp, Activity, Mic2, Loader2, Wand2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
+  Flame, TrendingUp, Activity, Mic2, Loader2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
   Circle, PlusCircle
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -53,7 +52,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import type { TimeEntry, JiraTicketDetail, BitbucketPR, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
+import type { TimeEntry, JiraTicketDetail, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
 
 // Drag-and-drop imports from @dnd-kit
 import {
@@ -343,9 +342,6 @@ export default function DailyLog() {
   const [continuedFromTime, setContinuedFromTime] = useState<string | undefined>(undefined);
   // Set when the last entry save failed — modal stays open, this shows why.
   const [saveError, setSaveError] = useState<string | null>(null);
-  // "Suggest all" (Bitbucket commits → entries) is a real batch create, not a
-  // loop of modal-opens — see onSuggestAllCommits below.
-  const [isSuggestingAll, setIsSuggestingAll] = useState(false);
 
   // Right panel (Quick Add) visibility — collapsible for more working space
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
@@ -358,11 +354,6 @@ export default function DailyLog() {
 
   // Local reorderable entries (mirrors DB but allows drag-reorder without persisting)
   const [localEntries, setLocalEntries] = useState<TimeEntry[]>([]);
-
-  // Bitbucket sub-tab (desktop right panel)
-  const [bitbucketTab, setBitbucketTab] = useState<"prs" | "commits">("prs");
-  // Bitbucket sub-tab (mobile bottom sheet — independent state)
-  const [mobileBitbucketTab, setMobileBitbucketTab] = useState<"prs" | "commits">("prs");
 
   // Copy-to-clipboard feedback
   const [copied, setCopied] = useState(false);
@@ -407,9 +398,7 @@ export default function DailyLog() {
   const {
     jiraTickets, isJiraLoading, isJiraError, refetchJira,
     myJiraTickets, isMyJiraLoading, isMyJiraError, refetchMyJira,
-    bitbucketCommits, isBitbucketLoading, isBitbucketError, refetchBitbucketCommits,
-    myBitbucketPRs, bitbucketPRFetchErrors, isMyBitbucketPRsLoading, isMyBitbucketPRsError,
-  } = useIntegrationsHooks(dateStr, debouncedJiraSearch);
+  } = useIntegrationsHooks(debouncedJiraSearch);
 
   // Keep local entries in sync when DB data refreshes — always sorted by start time
   useEffect(() => {
@@ -514,13 +503,6 @@ export default function DailyLog() {
     return acc;
   }, {}), [myJiraTickets]);
 
-  const groupedMyPRs = myBitbucketPRs.reduce<Record<string, BitbucketPR[]>>((acc, pr) => {
-    const state = pr.state || "OPEN";
-    if (!acc[state]) acc[state] = [];
-    acc[state].push(pr);
-    return acc;
-  }, {});
-
   // ── Date navigation ──────────────────────────────────
   const prevDay = () => setCurrentDate(d => subDays(d, 1));
   const nextDay = () => setCurrentDate(d => addDays(d, 1));
@@ -599,48 +581,6 @@ export default function DailyLog() {
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Failed to save entry — try again.");
     }
-  };
-
-  /** Adds `minutesToAdd` minutes to a HH:MM string, used to chain suggested entries. */
-  const addMinutesToTime = (time: string, minutesToAdd: number): string => {
-    const [h, m] = time.split(":").map(Number);
-    const total = h * 60 + m + minutesToAdd;
-    const newH = Math.floor(total / 60) % 24;
-    const newM = total % 60;
-    return `${String(newH).padStart(2, "0")}:${String(newM).padStart(2, "0")}`;
-  };
-
-  // Turns every commit for the day into its own logged entry, chained in
-  // 30-minute blocks from the end of the last entry (or 09:00). Previously
-  // this looped openNewEntry() per commit, which only opens a modal — React
-  // batches the state writes, so it opened once, with the last commit.
-  const onSuggestAllCommits = async () => {
-    if (isSuggestingAll || bitbucketCommits.length === 0) return;
-    setIsSuggestingAll(true);
-    let cursor = localEntries.length > 0
-      ? [...localEntries].sort((a, b) => a.startTime.localeCompare(b.startTime)).at(-1)!.endTime
-      : "09:00";
-    let created = 0;
-    for (const commit of bitbucketCommits) {
-      const match = commit.message.match(/\b([A-Z]+-\d+)\b/);
-      const ticket = match ? match[1] : "UNSPECIFIED";
-      const desc = commit.message.replace(/^[A-Z]+-\d+\s*[:\-]?\s*/i, "").trim() || commit.message;
-      const startTime = cursor;
-      const endTime = addMinutesToTime(startTime, 30);
-      try {
-        await createEntry({ date: dateStr, startTime, endTime, ticketId: ticket, description: desc });
-        created += 1;
-      } catch {
-        // Individual failures already surface via the mutation's own error toast — keep going.
-      }
-      cursor = endTime;
-    }
-    setIsSuggestingAll(false);
-    toast({
-      title: created === bitbucketCommits.length ? "Entries added" : "Some entries failed",
-      description: `${created} of ${bitbucketCommits.length} commits turned into entries.`,
-      variant: created === bitbucketCommits.length ? undefined : "destructive",
-    });
   };
 
   // ── Copy log as text ─────────────────────────────────
@@ -1047,11 +987,9 @@ export default function DailyLog() {
         >
           {rightPanelOpen && (
             <>
-              <Tabs defaultValue="jira" className="flex-1 flex flex-col min-h-0">
-                {/* Panel header — title + segmented control share the Tabs root below
-                    so the control actually drives which TabsContent is shown. */}
+              <div className="flex-1 flex flex-col min-h-0">
                 <div className="p-4 border-b border-border bg-card shrink-0">
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between">
                     <h3 className="font-bold text-sm text-foreground">Quick Add</h3>
                     <button
                       onClick={() => setRightPanelOpen(false)}
@@ -1061,18 +999,9 @@ export default function DailyLog() {
                       <ChevronsRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <TabsList className="w-full bg-muted/50 border border-border p-1 h-9 rounded-lg">
-                    <TabsTrigger value="jira" className="flex-1 text-xs h-7 rounded-md data-[state=active]:bg-card data-[state=active]:shadow-sm data-[state=active]:text-foreground text-muted-foreground">
-                      Jira
-                    </TabsTrigger>
-                    <TabsTrigger value="bitbucket" className="flex-1 text-xs h-7 rounded-md data-[state=active]:bg-card data-[state=active]:shadow-sm data-[state=active]:text-foreground text-muted-foreground">
-                      Bitbucket
-                    </TabsTrigger>
-                  </TabsList>
                 </div>
 
-                {/* ── Jira tab ── */}
-                <TabsContent value="jira" className="flex-1 flex flex-col min-h-0 m-0">
+                <div className="flex-1 flex flex-col min-h-0">
                   {/* Search bar */}
                   <div className="px-3 py-2.5 border-b border-border shrink-0">
                     <div className="relative">
@@ -1170,156 +1099,8 @@ export default function DailyLog() {
                       )
                     )}
                   </ScrollArea>
-                </TabsContent>
-
-                {/* ── Bitbucket tab ── */}
-                <TabsContent value="bitbucket" className="flex-1 flex flex-col min-h-0 m-0">
-                  {/* Sub-tabs: My PRs / Commits */}
-                  <div className="px-3 py-2 border-b border-border shrink-0">
-                    <div className="flex rounded-lg overflow-hidden border border-border text-[11px]">
-                      {(["prs", "commits"] as const).map(tab => (
-                        <button
-                          key={tab}
-                          onClick={() => setBitbucketTab(tab)}
-                          className={`flex-1 py-1 transition-colors ${
-                            bitbucketTab === tab
-                              ? "bg-blue-600/20 text-blue-400 font-semibold"
-                              : "text-muted-foreground hover:text-foreground hover:bg-accent/40"
-                          }`}
-                        >
-                          {tab === "prs" ? "My PRs" : "Commits"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <ScrollArea className="flex-1 px-3 py-3">
-                    {bitbucketTab === "prs" ? (
-                      /* ─ PRs view ─ */
-                      isMyBitbucketPRsLoading ? (
-                        <div className="space-y-2">
-                          <Skeleton className="h-16 w-full bg-muted/30 rounded-lg" />
-                          <Skeleton className="h-16 w-full bg-muted/30 rounded-lg" />
-                        </div>
-                      ) : isMyBitbucketPRsError ? (
-                        <div className="mx-1 mt-4 p-3 rounded-lg border border-red-500/20 bg-red-500/10 text-xs text-red-400">
-                          <p className="font-semibold mb-1">Could not load PRs</p>
-                          <p className="text-red-400/80">Check your Bitbucket App Password has <strong>Pull requests: Read</strong> scope.</p>
-                        </div>
-                      ) : myBitbucketPRs.length === 0 && bitbucketPRFetchErrors.length === 0 ? (
-                        <p className="text-xs text-center text-muted-foreground pt-8">No recent pull requests.</p>
-                      ) : (
-                        <div className="space-y-4">
-                          {bitbucketPRFetchErrors.length > 0 && (
-                            <div className="p-2.5 rounded-lg border border-amber-500/20 bg-amber-500/10 text-[10px] text-amber-400">
-                              Some PR states failed to load. Check Bitbucket App Password scopes.
-                            </div>
-                          )}
-                          {(["OPEN", "MERGED", "DECLINED"] as const).map(state => {
-                            const items = (groupedMyPRs[state] || []).slice(0, 5);
-                            if (!items.length) return null;
-                            const stateStyle = state === "OPEN"
-                              ? "text-green-400 border-green-500/30 bg-green-500/10"
-                              : state === "DECLINED"
-                              ? "text-red-400 border-red-500/30 bg-red-500/10"
-                              : "text-muted-foreground border-border bg-muted/30";
-                            return (
-                              <div key={state}>
-                                <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                                  <GitPullRequest className="w-3 h-3" />
-                                  {state}
-                                  <span className="ml-auto text-muted-foreground/50">{items.length}</span>
-                                </h4>
-                                <div className="space-y-1.5">
-                                  {items.map(pr => (
-                                    <div
-                                      key={pr.id}
-                                      onClick={() => openNewEntry("", `PR #${pr.id}: ${pr.title}`)}
-                                      className="p-2.5 rounded-lg border border-border bg-muted/30 hover:bg-blue-600/10 hover:border-blue-600/20 cursor-pointer transition-all group"
-                                    >
-                                      <div className="flex justify-between items-center mb-1 gap-2">
-                                        <span className="font-mono text-[11px] text-blue-400 font-bold">#{pr.id}</span>
-                                        <Badge variant="outline" className={`text-[9px] px-1 h-4 border ${stateStyle}`}>{pr.state}</Badge>
-                                      </div>
-                                      <p className="text-xs text-foreground/90 line-clamp-2 leading-snug mb-1">{pr.title}</p>
-                                      <div className="flex justify-between text-[10px] text-muted-foreground">
-                                        <span className="truncate">{pr.repo}</span>
-                                        {pr.sourceBranch && (
-                                          <span className="font-mono shrink-0 ml-1">{pr.sourceBranch}→{pr.destBranch}</span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )
-                    ) : (
-                      /* ─ Commits view ─ */
-                      isBitbucketLoading ? (
-                        <div className="space-y-2">
-                          <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
-                          <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
-                        </div>
-                      ) : isBitbucketError ? (
-                        <IntegrationErrorPanel label="commits" onRetry={() => refetchBitbucketCommits()} />
-                      ) : bitbucketCommits.length === 0 ? (
-                        <p className="text-xs text-center text-muted-foreground pt-8">No commits on {format(currentDate, "MMM d")}.</p>
-                      ) : (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2 mb-2">
-                            <p className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                              <GitCommit className="w-3.5 h-3.5" />
-                              Commits for {format(currentDate, "MMM d")}
-                            </p>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="ml-auto h-6 text-[10px] px-2 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 gap-1"
-                              disabled={isSuggestingAll}
-                              onClick={onSuggestAllCommits}
-                            >
-                              {isSuggestingAll
-                                ? <Loader2 className="w-3 h-3 animate-spin" />
-                                : <Wand2 className="w-3 h-3" />
-                              }
-                              {isSuggestingAll ? `Adding ${bitbucketCommits.length}…` : "Suggest all"}
-                            </Button>
-                          </div>
-                          {bitbucketCommits.map(commit => (
-                            <div
-                              key={commit.hash}
-                              className="p-2.5 rounded-lg border border-border bg-muted/30 hover:bg-accent/40 transition-colors group"
-                            >
-                              <div className="flex items-center gap-2 mb-0.5">
-                                <code className="text-[10px] font-mono text-muted-foreground">{commit.hash}</code>
-                                <span className="text-[10px] text-muted-foreground truncate">{commit.repo}</span>
-                              </div>
-                              <p
-                                className="text-xs text-foreground/80 line-clamp-2 leading-snug cursor-pointer hover:text-foreground"
-                                onClick={() => openNewEntry("", commit.message)}
-                              >{commit.message}</p>
-                              <button
-                                onClick={() => {
-                                  const match = commit.message.match(/\b([A-Z]+-\d+)\b/);
-                                  const ticket = match ? match[1] : "";
-                                  const desc = commit.message.replace(/^[A-Z]+-\d+\s*[:\-]?\s*/i, "").trim() || commit.message;
-                                  openNewEntry(ticket, desc);
-                                }}
-                                className="mt-1.5 text-[9px] px-2 py-0.5 rounded-full border border-violet-500/30 bg-violet-500/10 text-violet-400 hover:bg-violet-500/20 transition-colors"
-                              >
-                                + Add as entry
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )
-                    )}
-                  </ScrollArea>
-                </TabsContent>
-              </Tabs>
+                </div>
+              </div>
             </>
           )}
         </div>
@@ -1554,20 +1335,7 @@ export default function DailyLog() {
             </SheetTitle>
           </SheetHeader>
 
-          <Tabs defaultValue="jira" className="flex-1 flex flex-col min-h-0">
-            <div className="px-3 py-2.5 border-b border-border shrink-0">
-              <TabsList className="w-full bg-muted/30 border border-border p-0.5 h-8">
-                <TabsTrigger value="jira" className="flex-1 text-[11px] h-7 data-[state=active]:bg-primary/20 data-[state=active]:text-primary">
-                  Jira
-                </TabsTrigger>
-                <TabsTrigger value="bitbucket" className="flex-1 text-[11px] h-7 data-[state=active]:bg-blue-600/20 data-[state=active]:text-blue-400">
-                  Bitbucket
-                </TabsTrigger>
-              </TabsList>
-            </div>
-
-            {/* ── Mobile Jira tab ── */}
-            <TabsContent value="jira" className="flex-1 flex flex-col min-h-0 m-0">
+          <div className="flex-1 flex flex-col min-h-0">
               <div className="px-3 py-2.5 border-b border-border shrink-0">
                 <div className="relative">
                   <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
@@ -1643,101 +1411,7 @@ export default function DailyLog() {
                   )
                 )}
               </ScrollArea>
-            </TabsContent>
-
-            {/* ── Mobile Bitbucket tab ── */}
-            <TabsContent value="bitbucket" className="flex-1 flex flex-col min-h-0 m-0">
-              <div className="px-3 py-2 border-b border-border shrink-0">
-                <div className="flex rounded-lg overflow-hidden border border-border text-[11px]">
-                  {(["prs", "commits"] as const).map(tab => (
-                    <button
-                      key={tab}
-                      onClick={() => setMobileBitbucketTab(tab)}
-                      className={`flex-1 py-1 transition-colors ${
-                        mobileBitbucketTab === tab
-                          ? "bg-blue-600/20 text-blue-400 font-semibold"
-                          : "text-muted-foreground hover:text-foreground hover:bg-accent/40"
-                      }`}
-                    >
-                      {tab === "prs" ? "My PRs" : "Commits"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <ScrollArea className="flex-1 px-3 py-3">
-                {mobileBitbucketTab === "prs" ? (
-                  isMyBitbucketPRsLoading ? (
-                    <div className="space-y-2">
-                      <Skeleton className="h-16 w-full bg-muted/30 rounded-lg" />
-                      <Skeleton className="h-16 w-full bg-muted/30 rounded-lg" />
-                    </div>
-                  ) : isMyBitbucketPRsError ? (
-                    <div className="mx-1 mt-4 p-3 rounded-lg border border-red-500/20 bg-red-500/10 text-xs text-red-400">
-                      <p className="font-semibold mb-1">Could not load PRs</p>
-                      <p className="text-red-400/80">Check Bitbucket App Password has <strong>Pull requests: Read</strong> scope.</p>
-                    </div>
-                  ) : myBitbucketPRs.length === 0 ? (
-                    <p className="text-xs text-center text-muted-foreground pt-8">No recent pull requests.</p>
-                  ) : (
-                    <div className="space-y-4">
-                      {(["OPEN", "MERGED", "DECLINED"] as const).map(state => {
-                        const items = (groupedMyPRs[state] || []).slice(0, 5);
-                        if (!items.length) return null;
-                        const stateStyle = state === "OPEN" ? "text-green-400 border-green-500/30 bg-green-500/10" : state === "DECLINED" ? "text-red-400 border-red-500/30 bg-red-500/10" : "text-muted-foreground border-border bg-muted/30";
-                        return (
-                          <div key={state}>
-                            <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
-                              <GitPullRequest className="w-3 h-3" /> {state}
-                              <span className="ml-auto text-muted-foreground/50">{items.length}</span>
-                            </h4>
-                            <div className="space-y-1.5">
-                              {items.map(pr => (
-                                <div key={pr.id} onClick={() => { openNewEntry("", `PR #${pr.id}: ${pr.title}`); setMobileQuickAddOpen(false); }} className="p-2.5 rounded-lg border border-border bg-muted/30 hover:bg-blue-600/10 hover:border-blue-600/20 cursor-pointer transition-all">
-                                  <div className="flex justify-between items-center mb-1 gap-2">
-                                    <span className="font-mono text-[11px] text-blue-400 font-bold">#{pr.id}</span>
-                                    <Badge variant="outline" className={`text-[9px] px-1 h-4 border ${stateStyle}`}>{pr.state}</Badge>
-                                  </div>
-                                  <p className="text-xs text-foreground/90 line-clamp-2 leading-snug mb-1">{pr.title}</p>
-                                  <div className="flex justify-between text-[10px] text-muted-foreground">
-                                    <span className="truncate">{pr.repo}</span>
-                                    {pr.sourceBranch && <span className="font-mono shrink-0 ml-1">{pr.sourceBranch}→{pr.destBranch}</span>}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )
-                ) : (
-                  isBitbucketLoading ? (
-                    <div className="space-y-2">
-                      <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
-                      <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
-                    </div>
-                  ) : bitbucketCommits.length === 0 ? (
-                    <p className="text-xs text-center text-muted-foreground pt-8">No commits on {format(currentDate, "MMM d")}.</p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <p className="text-[10px] text-muted-foreground flex items-center gap-1.5 mb-2">
-                        <GitCommit className="w-3.5 h-3.5" /> Commits for {format(currentDate, "MMM d")}
-                      </p>
-                      {bitbucketCommits.map(commit => (
-                        <div key={commit.hash} onClick={() => { openNewEntry("", commit.message); setMobileQuickAddOpen(false); }} className="p-2.5 rounded-lg border border-border bg-muted/30 hover:bg-accent/40 cursor-pointer transition-colors">
-                          <div className="flex items-center gap-2 mb-0.5">
-                            <code className="text-[10px] font-mono text-muted-foreground">{commit.hash}</code>
-                            <span className="text-[10px] text-muted-foreground truncate">{commit.repo}</span>
-                          </div>
-                          <p className="text-xs text-foreground/80 line-clamp-2 leading-snug">{commit.message}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )
-                )}
-              </ScrollArea>
-            </TabsContent>
-          </Tabs>
+          </div>
         </SheetContent>
       </Sheet>
     </Layout>
@@ -1769,7 +1443,7 @@ function TicketCard({ ticket, onClick }: { ticket: Pick<JiraTicketDetail, "key" 
 }
 
 // ─────────────────────────────────────────────────────────
-// IntegrationErrorPanel — shown when a Jira/Bitbucket fetch fails, so a dead
+// IntegrationErrorPanel — shown when a Jira fetch fails, so a dead
 // credential reads as "can't connect", never as "you have no work".
 // ─────────────────────────────────────────────────────────
 

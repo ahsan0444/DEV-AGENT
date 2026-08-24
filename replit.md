@@ -38,11 +38,11 @@ artifacts-monorepo/
 ## Application: DevFlow
 
 A Mac-style daily work time tracker for Ahsan Zaheer @ Jin Technologies.  
-Integrates with Basecamp, Jira, Bitbucket, and Gmail.
+Integrates with Basecamp, Jira, and Gmail.
 
 ### Features
 - **Daily time log**: add/edit/delete entries (ticket ID, start/end time, description); drag-to-reorder with @dnd-kit
-- **Quick Add panel**: right-side collapsible panel shows assigned Jira tickets (grouped by status) and Bitbucket PRs/commits — click any item to prefill a new entry
+- **Quick Add panel**: right-side collapsible panel shows assigned Jira tickets (grouped by status) — click any item to prefill a new entry
 - **Continue last entry**: button on last entry pre-fills start time from that entry's end time
 - **Copy log as text**: clipboard icon copies the day's log in plain text
 - **Keyboard shortcut**: press `N` anywhere on the Daily Log page to open the new entry modal
@@ -75,8 +75,6 @@ Please find below my work log for {DD/MM/YY}:
 - `JIRA_BASE_URL` — Jira instance URL (https://oliveruk.atlassian.net)
 - `JIRA_USER_EMAIL` — ahsan.zaheer@jintech.com
 - `JIRA_API_TOKEN` — Jira API token
-- `BITBUCKET_USERNAME` — ahsan0444
-- `BITBUCKET_APP_PASSWORD` — Bitbucket app password
 
 ### API Routes
 - `GET  /api/entries?date=YYYY-MM-DD`
@@ -86,8 +84,6 @@ Please find below my work log for {DD/MM/YY}:
 - `POST /api/entries/submit-day`
 - `GET  /api/integrations/jira/search?query=`
 - `GET  /api/integrations/jira/my-tickets`
-- `GET  /api/integrations/bitbucket/commits?date=`
-- `GET  /api/integrations/bitbucket/my-prs`
 - `GET  /api/settings`
 - `PUT  /api/settings`
 
@@ -97,7 +93,7 @@ Please find below my work log for {DD/MM/YY}:
 - `artifacts/devlog/src/components/entry-modal.tsx` — entry form with continue/quick-duration
 - `artifacts/devlog/src/pages/settings.tsx` — settings form
 - `artifacts/devlog/src/hooks/use-entries.ts` — CRUD + submit-day hook (stable empty-array refs)
-- `artifacts/devlog/src/hooks/use-integrations.ts` — Jira/Bitbucket data hooks (stable empty-array refs)
+- `artifacts/devlog/src/hooks/use-integrations.ts` — Jira data hooks (stable empty-array refs)
 
 ### DB Schema (lib/db/src/schema/)
 - `time_entries` — stores all time log entries per day
@@ -106,7 +102,6 @@ Please find below my work log for {DD/MM/YY}:
 ### Important Implementation Notes
 - Zod must be imported as `"zod/v4"` in api-server routes (not `"zod"`)
 - Jira API uses POST `/rest/api/3/search/jql` (the old GET `/search` returns 410 Gone)
-- Bitbucket commits: use `/2.0/repositories?role=member` (not `/2.0/repositories/${username}`)
 - Hooks must use module-level stable empty arrays (`EMPTY_ENTRIES: TimeEntry[] = []`) instead of `|| []` fallbacks to prevent infinite render loops from reference instability
 
 ## TypeScript & Composite Projects

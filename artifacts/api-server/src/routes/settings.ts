@@ -211,25 +211,6 @@ async function probeJira(overrides?: Record<string, string>): Promise<{ success:
   }
 }
 
-async function probeBitbucket(overrides?: Record<string, string>): Promise<{ success: boolean; message: string }> {
-  try {
-    const username = overrides?.username ?? await getCredential("bitbucket.username", "BITBUCKET_USERNAME");
-    const appPassword = overrides?.appPassword ?? await getCredential("bitbucket.appPassword", "BITBUCKET_APP_PASSWORD");
-    if (!username || !appPassword) return { success: false, message: "Credentials not configured" };
-    const r = await axios.get("https://api.bitbucket.org/2.0/user", {
-      auth: { username, password: appPassword },
-      headers: { Accept: "application/json" },
-      timeout: 8000,
-    });
-    return { success: true, message: `Connected as ${r.data?.display_name || username}` };
-  } catch (err: any) {
-    if (err?.response?.status === 401) {
-      return { success: false, message: "Auth failed — use your Atlassian account email as the username, not your Bitbucket username" };
-    }
-    return { success: false, message: err?.response?.data?.error?.message || err?.message || "Bitbucket API error" };
-  }
-}
-
 async function probeBasecamp(overrides?: Record<string, string>): Promise<{ success: boolean; message: string }> {
   try {
     const token = overrides?.apiToken ?? await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
@@ -265,12 +246,11 @@ async function probeGroq(overrides?: Record<string, string>): Promise<{ success:
   }
 }
 
-type ServiceId = "gmail" | "jira" | "bitbucket" | "basecamp" | "groq";
+type ServiceId = "gmail" | "jira" | "basecamp" | "groq";
 
 const probeMap: Record<ServiceId, (overrides?: Record<string, string>) => Promise<{ success: boolean; message: string }>> = {
   gmail: probeGmail,
   jira: probeJira,
-  bitbucket: probeBitbucket,
   basecamp: probeBasecamp,
   groq: probeGroq,
 };
@@ -290,16 +270,6 @@ async function getServiceDisplayFields(id: ServiceId): Promise<Record<string, st
       const fields: Record<string, string> = {};
       if (baseUrl) fields["baseUrl"] = baseUrl;
       if (userEmail) fields["userEmail"] = userEmail;
-      return fields;
-    }
-    case "bitbucket": {
-      const [username, workspace] = await Promise.all([
-        getCredential("bitbucket.username", "BITBUCKET_USERNAME"),
-        getCredential("bitbucket.workspace", "BITBUCKET_WORKSPACE"),
-      ]);
-      const fields: Record<string, string> = {};
-      if (username) fields["username"] = username;
-      if (workspace) fields["workspace"] = workspace;
       return fields;
     }
     case "basecamp": {
@@ -329,18 +299,6 @@ async function isServiceConfigured(id: ServiceId): Promise<boolean> {
       ]);
       return !!(b && e && t);
     }
-    case "bitbucket": {
-      // workspace is required, not just username/token — Bitbucket removed every
-      // "discover my repos" endpoint (see getMemberRepos), so without it PRs/commits
-      // 503 no matter how valid the credentials are. Reporting "configured" without
-      // it would repeat the exact "green but broken" problem fixed elsewhere in Settings.
-      const [u, p, w] = await Promise.all([
-        getCredential("bitbucket.username", "BITBUCKET_USERNAME"),
-        getCredential("bitbucket.appPassword", "BITBUCKET_APP_PASSWORD"),
-        getCredential("bitbucket.workspace", "BITBUCKET_WORKSPACE"),
-      ]);
-      return !!(u && p && w);
-    }
     case "basecamp": {
       const [t, u] = await Promise.all([
         getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN"),
@@ -356,10 +314,10 @@ async function isServiceConfigured(id: ServiceId): Promise<boolean> {
 }
 
 // ─── GET /api/settings/services ───────────────────────────────────────────────
-// Returns configuration and connection status for all 5 services.
+// Returns configuration and connection status for all 4 services.
 // Probes are run in parallel to keep latency low.
 router.get("/services", async (req, res) => {
-  const serviceIds: ServiceId[] = ["gmail", "jira", "bitbucket", "basecamp", "groq"];
+  const serviceIds: ServiceId[] = ["gmail", "jira", "basecamp", "groq"];
 
   try {
     const results = await Promise.allSettled(
@@ -405,11 +363,6 @@ const SERVICE_SCHEMAS: Record<ServiceId, z.ZodObject<any>> = {
     userEmail: z.string().min(1),
     apiToken: z.string().min(1),
   }),
-  bitbucket: z.object({
-    username: z.string().min(1),
-    appPassword: z.string().min(1),
-    workspace: z.string().min(1),
-  }),
   basecamp: z.object({
     apiToken: z.string().min(1),
     userId: z.string().min(1),
@@ -423,7 +376,6 @@ const SERVICE_SCHEMAS: Record<ServiceId, z.ZodObject<any>> = {
 const CREDENTIAL_KEY_MAP: Record<ServiceId, Record<string, string>> = {
   gmail: { user: "gmail.user", password: "gmail.password" },
   jira: { baseUrl: "jira.baseUrl", userEmail: "jira.userEmail", apiToken: "jira.apiToken" },
-  bitbucket: { username: "bitbucket.username", appPassword: "bitbucket.appPassword", workspace: "bitbucket.workspace" },
   basecamp: { apiToken: "basecamp.apiToken", userId: "basecamp.userId" },
   groq: { apiKey: "groq.apiKey" },
 };
