@@ -18,9 +18,20 @@ shell layer is rewritten, in Rust instead of Electron's Node/JS APIs.
 ## Status
 
 Validated locally on macOS (`pnpm run dev` inside this folder): window opens,
-backend starts, real API traffic flows, SQLite DB + Keychain-backed
-encryption key both work and persist correctly across restarts (tested via
-kill + relaunch + re-decrypt a stored credential).
+backend starts, real API traffic flows. Real data migrated over from the
+Postgres-backed dev setup (708 time entries, all 4 service credentials) and
+confirmed working end-to-end.
+
+**Encryption key is stored in a plain file** (`<app data dir>/encryption-key.txt`),
+not the OS keychain — the `keyring` crate's macOS backend was tested and
+found unreliable for this unsigned dev binary: `get_password()` silently
+failed to read back what `set_password()` had just written, so every launch
+regenerated a new random key and permanently orphaned every previously
+encrypted credential (confirmed by reproducing it, then confirming the file
+based version persists correctly across a real restart). Electron's own
+`encryption-key.ts` has the identical plain-file fallback for when
+`safeStorage` isn't available — same failure class, same fix. Revisit real
+Keychain integration once this binary is code-signed for packaging.
 
 Debug build total (Rust shell + Node backend, both processes): **~145MB
 RAM** — before any release-mode optimization, already competitive with a

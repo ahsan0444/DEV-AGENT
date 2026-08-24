@@ -14,18 +14,30 @@ use tauri::Manager;
 
 const PORT: u16 = 51737;
 
-fn load_or_create_encryption_key() -> String {
-    let entry = keyring::Entry::new("com.devagent.app", "encryption-key")
-        .expect("failed to access OS keychain");
-    if let Ok(key) = entry.get_password() {
-        return key;
+/// Plain-file key storage — NOT the OS keychain. Verified live: the `keyring`
+/// crate's macOS backend is unreliable for this unsigned dev binary —
+/// `get_password()` silently fails to read back what `set_password()` just
+/// wrote, so every launch would regenerate a fresh random key and orphan
+/// every previously-encrypted credential. Electron's own encryption-key.ts
+/// has the identical fallback (plain file when safeStorage isn't reliably
+/// available) — same failure mode, same fix. Revisit proper Keychain
+/// integration once this binary is code-signed for real packaging; an
+/// unsigned binary's ACL grant is apparently not stable across process
+/// launches even when the binary itself hasn't changed.
+fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
+    let key_path = data_dir.join("encryption-key.txt");
+
+    if let Ok(key) = std::fs::read_to_string(&key_path) {
+        let key = key.trim().to_string();
+        if key.len() == 64 {
+            return key;
+        }
     }
+
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
     let key = hex::encode(bytes);
-    entry
-        .set_password(&key)
-        .expect("failed to store encryption key in OS keychain");
+    std::fs::write(&key_path, &key).expect("failed to write encryption key file");
     key
 }
 
@@ -56,7 +68,7 @@ fn main() {
             let migrations_path = format!("{manifest_dir}/../../../lib/db/migrations-sqlite");
             let static_dir = format!("{manifest_dir}/../../devlog/dist/public");
             let sqlite_path = data_dir.join("devagent.sqlite3");
-            let encryption_key = load_or_create_encryption_key();
+            let encryption_key = load_or_create_encryption_key(&data_dir);
 
             let child = Command::new("node")
                 .arg(&server_entry)
