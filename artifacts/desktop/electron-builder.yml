@@ -4,9 +4,14 @@ directories:
   output: release
   buildResources: assets
 
-# No auto-update/publish target configured yet — without this, electron-builder
-# tries to infer a GitHub publish config from package.json and crashes.
-publish: null
+# Update feed for electron-updater (src/updater.ts) — points at the public
+# devagent repo, which already hosts the dmg/exe releases. electron-builder
+# writes latest-mac.yml / latest.yml alongside the installer on every build;
+# electron-updater reads those to detect newer versions.
+publish:
+  provider: github
+  owner: ahsan0444
+  repo: devagent
 
 files:
   - dist/**/*
@@ -28,7 +33,14 @@ mac:
   icon: assets/icon.icns
   category: public.app-category.developer-tools
   target:
+    # dmg: manual-install download. zip: required by electron-updater's
+    # macOS path (Squirrel.Mac) — it self-extracts a zip to swap the app
+    # bundle in place and won't work from a dmg at all.
     - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
       arch:
         - arm64
         - x64

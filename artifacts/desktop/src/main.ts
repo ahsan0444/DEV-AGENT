@@ -17,6 +17,7 @@ import { app, BrowserWindow, shell } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadOrCreateEncryptionKey } from "./encryption-key";
+import { setupAutoUpdater } from "./updater";
 
 // package.json's "name" is "@workspace/desktop" (the pnpm workspace package
 // name) — without this, Electron uses that as app.getPath('userData')'s
@@ -80,6 +81,7 @@ app.whenReady().then(async () => {
   configureEnv();
   await startBackend();
   createWindow();
+  setupAutoUpdater();
 
   // Launch at login, same as the existing macOS-only shell-script setup in
   // MAC_SETUP.md — this is the cross-platform Electron equivalent.

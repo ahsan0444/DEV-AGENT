@@ -22,6 +22,18 @@ works unchanged and isn't affected by anything here.
   Electron's `safeStorage` API, which hands off to the OS's own credential
   store (Keychain on macOS, DPAPI on Windows) — nothing but that machine's OS
   user account can read it.
+- `src/updater.ts` checks the public `devagent` repo's GitHub releases for a
+  newer version on launch and every 4 hours, downloads it in the background,
+  then asks before restarting to install. **Windows** applies unsigned
+  updates normally. **macOS** requires the app be code-signed to apply an
+  update automatically (Squirrel.Mac) — until DevAgent is signed, mac users
+  may need to grab a new release manually if auto-install doesn't complete;
+  the DMG is still published every release for that. Publishing a new
+  version: bump `version` in `package.json`, run `pnpm run package:mac:dmg`
+  / `package:win`, and `gh release create`/`upload` the output to
+  `ahsan0444/devagent` (needs `latest-mac.yml` / `latest.yml` and, on macOS,
+  the `-mac.zip` files alongside the installer — electron-builder generates
+  all of these automatically).
 
 ## Prerequisites (both platforms)
 
