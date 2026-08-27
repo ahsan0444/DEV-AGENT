@@ -14,6 +14,47 @@ use tauri::Manager;
 
 const PORT: u16 = 51737;
 
+/// GUI launches (Dock/Finder) get launchd's bare PATH — no homebrew, no nvm,
+/// no whatever-else a given machine's node lives under (verified live: this
+/// machine's node is at ~/.hermes/node/bin, not /opt/homebrew/bin). Terminal
+/// launches inherit the shell's PATH and don't hit this at all.
+///
+/// Tried spawning through the user's shell (`-i -l -c`) to re-source
+/// .zshrc/.zprofile the way a real Terminal session would — verified live
+/// that this is NOT reliable when truly detached from any TTY (a Dock/
+/// `open` launch, as opposed to a Bash-tool-spawned process, has even less
+/// terminal context): the interactive shell sometimes never completes at
+/// all, silently hanging setup() with no visible error in a GUI app.
+///
+/// Simpler and actually reliable: check a short list of real install
+/// locations directly (no subprocess, no shell semantics to fight), falling
+/// back to a bare PATH lookup for Terminal-launched dev runs.
+fn resolve_node_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let candidates = [
+        format!("{home}/.hermes/node/bin/node"),
+        "/opt/homebrew/bin/node".to_string(),
+        "/usr/local/bin/node".to_string(),
+    ];
+    candidates
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+        .unwrap_or_else(|| "node".to_string())
+}
+
+fn spawn_backend(node_path: &str, server_entry: &str, port: u16, env_vars: &[(&str, &str)]) -> Child {
+    let mut cmd = Command::new(node_path);
+    cmd.arg(server_entry);
+    cmd.env("PORT", port.to_string());
+    for (k, v) in env_vars {
+        cmd.env(k, v);
+    }
+    cmd.stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("failed to start backend server")
+}
+
 /// Plain-file key storage — NOT the OS keychain. Verified live: the `keyring`
 /// crate's macOS backend is unreliable for this unsigned dev binary —
 /// `get_password()` silently fails to read back what `set_password()` just
@@ -70,18 +111,20 @@ fn main() {
             let sqlite_path = data_dir.join("devagent.sqlite3");
             let encryption_key = load_or_create_encryption_key(&data_dir);
 
-            let child = Command::new("node")
-                .arg(&server_entry)
-                .env("PORT", PORT.to_string())
-                .env("DB_DIALECT", "sqlite")
-                .env("SQLITE_DB_PATH", sqlite_path.to_string_lossy().to_string())
-                .env("SQLITE_MIGRATIONS_PATH", &migrations_path)
-                .env("SERVE_STATIC_DIR", &static_dir)
-                .env("ENCRYPTION_KEY", &encryption_key)
-                .stdout(Stdio::inherit())
-                .stderr(Stdio::inherit())
-                .spawn()
-                .expect("failed to start backend server (is `node` on PATH?)");
+            let node_path = resolve_node_path();
+            let sqlite_path_str = sqlite_path.to_string_lossy().to_string();
+            let child = spawn_backend(
+                &node_path,
+                &server_entry,
+                PORT,
+                &[
+                    ("DB_DIALECT", "sqlite"),
+                    ("SQLITE_DB_PATH", &sqlite_path_str),
+                    ("SQLITE_MIGRATIONS_PATH", &migrations_path),
+                    ("SERVE_STATIC_DIR", &static_dir),
+                    ("ENCRYPTION_KEY", &encryption_key),
+                ],
+            );
 
             app.manage(Mutex::new(Some(child)));
 
