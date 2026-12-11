@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "package:mac": "pnpm run build && electron-builder --mac --dir",
     "package:mac:dmg": "pnpm run build && electron-builder --mac",
-    "package:win": "pnpm run build && electron-builder --win"
+    "package:win": "pnpm run build && electron-builder --win --publish never"
   },
   "dependencies": {
     "@workspace/api-server": "workspace:*",
