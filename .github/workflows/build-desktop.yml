@@ -49,6 +49,11 @@ jobs:
         with:
           path: installers
           merge-multiple: true
+      # Name the Mac files after the chip, which is what people know.
+      - run: |
+          cd installers
+          for f in *_aarch64.dmg; do mv "$f" "${f%aarch64.dmg}Apple-Silicon.dmg"; done
+          for f in *_x64.dmg; do mv "$f" "${f%x64.dmg}Intel.dmg"; done
       - run: gh release create "$GITHUB_REF_NAME" installers/* --draft --title "DevAgent $GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

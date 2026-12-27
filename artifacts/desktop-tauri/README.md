@@ -10,8 +10,8 @@ Get the installer from the repository's **Releases** page, or from the latest
 
 | Computer | File |
 | --- | --- |
-| Mac with Apple silicon (M1 or later) | `DevAgent_*_aarch64.dmg` |
-| Intel Mac | `DevAgent_*_x64.dmg` |
+| Mac with Apple silicon (M1 or later) | `DevAgent_*_Apple-Silicon.dmg` |
+| Intel Mac | `DevAgent_*_Intel.dmg` |
 | Windows 10 or 11 | `DevAgent_*_x64-setup.exe` |
 
 The builds are not signed with a paid developer certificate, so the first
