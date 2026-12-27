@@ -13,7 +13,7 @@ export type BasecampCompareParams = {
    */
   date?: string;
   /**
-   * Compare a single day or full week
+   * Compare a single day, week or month
    */
   range?: BasecampCompareRange;
 };

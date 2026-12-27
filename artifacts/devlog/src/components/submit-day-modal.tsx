@@ -71,6 +71,17 @@ export function SubmitDayModal({
   const [editedSubject, setEditedSubject] = useState("");
   const [editedBody, setEditedBody] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
+  const [showHtml, setShowHtml] = useState(false);
+  const [html, setHtml] = useState("");
+
+  useEffect(() => {
+    if (!showHtml) return;
+    setHtml("");
+    fetch("/api/entries/email-html", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: editedBody }) })
+      .then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => setHtml(d.html))
+      .catch(() => setHtml("<p>Couldn't render the preview.</p>"));
+  }, [showHtml, editedBody]);
 
   const [warnings, setWarnings] = useState<AnomalyWarning[]>([]);
   const [warningsChecked, setWarningsChecked] = useState(false);
@@ -350,11 +361,23 @@ export function SubmitDayModal({
                           </div>
                         </div>
                         <div className="px-4 py-3">
-                          <Textarea
-                            value={editedBody}
-                            onChange={e => setEditedBody(e.target.value)}
-                            className="text-[13px] leading-relaxed resize-none min-h-[180px] max-h-[280px] overflow-y-auto"
-                          />
+                          <div className="flex gap-3 mb-2 text-xs">
+                            {([["Edit text", false], ["As it will look", true]] as const).map(([name, rendered]) => (
+                              <button key={name} type="button" aria-pressed={showHtml === rendered} onClick={() => setShowHtml(rendered)}
+                                className={showHtml === rendered ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}>
+                                {name}
+                              </button>
+                            ))}
+                          </div>
+                          {showHtml ? (
+                            <iframe title="Email preview" sandbox="allow-same-origin" srcDoc={html} className="w-full h-[280px] rounded-md border border-border bg-white" />
+                          ) : (
+                            <Textarea
+                              value={editedBody}
+                              onChange={e => setEditedBody(e.target.value)}
+                              className="text-[13px] leading-relaxed resize-none min-h-[180px] max-h-[280px] overflow-y-auto"
+                            />
+                          )}
                           {!emailPreview.aiEnhanced && (
                             <p className="text-[10px] text-amber-600 dark:text-amber-400/80 flex items-center gap-1 mt-1.5">
                               <Sparkles className="w-3 h-3 shrink-0" />

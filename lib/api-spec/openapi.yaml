@@ -268,8 +268,8 @@ paths:
           in: query
           schema:
             type: string
-            enum: [day, week]
-          description: Compare a single day or full week
+            enum: [day, week, month]
+          description: Compare a single day, week or month
       responses:
         "200":
           description: Comparison result
@@ -1103,6 +1103,30 @@ components:
           type: string
       required: [id, date, hours, description]
 
+    BasecampSyncRow:
+      type: object
+      properties:
+        date:
+          type: string
+        ticketId:
+          type: string
+        status:
+          type: string
+          enum: [synced, missing, partial, extra, remote]
+        localHours:
+          type: number
+        basecampHours:
+          type: number
+        local:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimeEntry"
+        basecamp:
+          type: array
+          items:
+            $ref: "#/components/schemas/BasecampEntry"
+      required: [date, ticketId, status, localHours, basecampHours, local, basecamp]
+
     BasecampCompareResult:
       type: object
       properties:
@@ -1110,17 +1134,11 @@ components:
           type: string
         toDate:
           type: string
-        synced:
-          type: integer
-        localOnly:
+        rows:
           type: array
           items:
-            $ref: "#/components/schemas/TimeEntry"
-        basecampOnly:
-          type: array
-          items:
-            $ref: "#/components/schemas/BasecampEntry"
-      required: [fromDate, toDate, synced, localOnly, basecampOnly]
+            $ref: "#/components/schemas/BasecampSyncRow"
+      required: [fromDate, toDate, rows]
 
     BasecampPullInput:
       type: object

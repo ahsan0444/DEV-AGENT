@@ -5,13 +5,10 @@
  * DevLog API - Daily time tracking with Basecamp, Gmail, and Jira integrations
  * OpenAPI spec version: 0.1.0
  */
-import type { BasecampEntry } from "./basecampEntry";
-import type { TimeEntry } from "./timeEntry";
+import type { BasecampSyncRow } from "./basecampSyncRow";
 
 export interface BasecampCompareResult {
   fromDate: string;
   toDate: string;
-  synced: number;
-  localOnly: TimeEntry[];
-  basecampOnly: BasecampEntry[];
+  rows: BasecampSyncRow[];
 }

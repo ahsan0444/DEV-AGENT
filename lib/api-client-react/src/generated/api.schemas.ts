@@ -288,12 +288,31 @@ export interface BasecampEntry {
   todoItemId?: string;
 }
 
+export type BasecampSyncRowStatus =
+  (typeof BasecampSyncRowStatus)[keyof typeof BasecampSyncRowStatus];
+
+export const BasecampSyncRowStatus = {
+  synced: "synced",
+  missing: "missing",
+  partial: "partial",
+  extra: "extra",
+  remote: "remote",
+} as const;
+
+export interface BasecampSyncRow {
+  date: string;
+  ticketId: string;
+  status: BasecampSyncRowStatus;
+  localHours: number;
+  basecampHours: number;
+  local: TimeEntry[];
+  basecamp: BasecampEntry[];
+}
+
 export interface BasecampCompareResult {
   fromDate: string;
   toDate: string;
-  synced: number;
-  localOnly: TimeEntry[];
-  basecampOnly: BasecampEntry[];
+  rows: BasecampSyncRow[];
 }
 
 export interface BasecampPullInput {
@@ -329,7 +348,7 @@ export type BasecampCompareParams = {
    */
   date?: string;
   /**
-   * Compare a single day or full week
+   * Compare a single day, week or month
    */
   range?: BasecampCompareRange;
 };
@@ -340,6 +359,7 @@ export type BasecampCompareRange =
 export const BasecampCompareRange = {
   day: "day",
   week: "week",
+  month: "month",
 } as const;
 
 export type SearchJiraTicketsParams = {

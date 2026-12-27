@@ -213,37 +213,45 @@ export const BulkImportEntriesResponse = zod.object({
 export const BasecampCompareQueryParams = zod.object({
   date: zod.coerce.string().optional().describe("Reference date (YYYY-MM-DD)"),
   range: zod
-    .enum(["day", "week"])
+    .enum(["day", "week", "month"])
     .optional()
-    .describe("Compare a single day or full week"),
+    .describe("Compare a single day, week or month"),
 });
 
 export const BasecampCompareResponse = zod.object({
   fromDate: zod.string(),
   toDate: zod.string(),
-  synced: zod.number(),
-  localOnly: zod.array(
+  rows: zod.array(
     zod.object({
-      id: zod.number(),
-      date: zod.string().describe("Date in YYYY-MM-DD format"),
-      startTime: zod.string().describe("Start time HH:MM"),
-      endTime: zod.string().describe("End time HH:MM"),
-      ticketId: zod.string().describe("e.g. OMGXI-8771"),
-      description: zod.string(),
-      durationHours: zod.number(),
-      basecampSynced: zod.boolean(),
-      basecampTimeEntryId: zod.string().nullish(),
-      createdAt: zod.string(),
-    }),
-  ),
-  basecampOnly: zod.array(
-    zod.object({
-      id: zod.string(),
       date: zod.string(),
-      hours: zod.number(),
-      description: zod.string(),
-      parsedTicketId: zod.string().optional(),
-      todoItemId: zod.string().optional(),
+      ticketId: zod.string(),
+      status: zod.enum(["synced", "missing", "partial", "extra", "remote"]),
+      localHours: zod.number(),
+      basecampHours: zod.number(),
+      local: zod.array(
+        zod.object({
+          id: zod.number(),
+          date: zod.string().describe("Date in YYYY-MM-DD format"),
+          startTime: zod.string().describe("Start time HH:MM"),
+          endTime: zod.string().describe("End time HH:MM"),
+          ticketId: zod.string().describe("e.g. OMGXI-8771"),
+          description: zod.string(),
+          durationHours: zod.number(),
+          basecampSynced: zod.boolean(),
+          basecampTimeEntryId: zod.string().nullish(),
+          createdAt: zod.string(),
+        }),
+      ),
+      basecamp: zod.array(
+        zod.object({
+          id: zod.string(),
+          date: zod.string(),
+          hours: zod.number(),
+          description: zod.string(),
+          parsedTicketId: zod.string().optional(),
+          todoItemId: zod.string().optional(),
+        }),
+      ),
     }),
   ),
 });

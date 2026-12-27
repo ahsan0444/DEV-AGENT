@@ -16,6 +16,8 @@ export * from "./basecampCompareRange";
 export * from "./basecampCompareResult";
 export * from "./basecampEntry";
 export * from "./basecampPullInput";
+export * from "./basecampSyncRow";
+export * from "./basecampSyncRowStatus";
 export * from "./basecampTodoList";
 export * from "./bulkImportInput";
 export * from "./bulkImportResult";

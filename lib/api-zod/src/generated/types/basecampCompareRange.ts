@@ -12,4 +12,5 @@ export type BasecampCompareRange =
 export const BasecampCompareRange = {
   day: "day",
   week: "week",
+  month: "month",
 } as const;

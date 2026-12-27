@@ -33,6 +33,8 @@ import { getCredential } from "../lib/credentials.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
 import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
+import { emailHtml } from "../lib/email-html.js";
+import { rangeOf, reconcile } from "../lib/reconcile.js";
 import { claudeSignals, findGitRepos, gitSignals } from "../lib/evidence.js";
 
 const execFileAsync = promisify(execFile);
@@ -649,21 +651,27 @@ router.post("/bulk-import", async (req, res) => {
 //   - localOnly: in local DB but not in Basecamp
 //   - basecampOnly: in Basecamp but not in local DB
 // ─────────────────────────────────────────────────────────
+// Ticket named by a to-do, for Basecamp entries whose text has none.
+const todoTickets = new Map<string, string | undefined>();
+
+async function todoTicket(todoId: string, auth: { username: string; password: string }): Promise<string | undefined> {
+  if (!todoTickets.has(todoId)) {
+    try {
+      const r = await axios.get(`https://jintech.basecamphq.com/todo_items/${todoId}.xml`, { auth, responseType: "text" });
+      const content = String(r.data).match(/<content>([\s\S]*?)<\/content>/)?.[1] ?? "";
+      const key = content.match(/\b[A-Z][A-Z0-9]*-\d+\b/i)?.[0];
+      todoTickets.set(todoId, key ? normalizeTicketId(key) : undefined);
+    } catch {
+      return undefined; // try again next time
+    }
+  }
+  return todoTickets.get(todoId);
+}
+
 router.get("/basecamp-compare", async (req, res) => {
   const date = (req.query.date as string) ?? new Date().toISOString().slice(0, 10);
-  const range = (req.query.range as string) ?? "day";
-
-  // Determine date range
-  let fromDate = date;
-  let toDate = date;
-  if (range === "week") {
-    const d = new Date(date + "T12:00:00");
-    const dayOfWeek = d.getDay() === 0 ? 6 : d.getDay() - 1; // Monday=0
-    const monday = new Date(d); monday.setDate(d.getDate() - dayOfWeek);
-    const sunday = new Date(monday); sunday.setDate(monday.getDate() + 6);
-    fromDate = monday.toISOString().slice(0, 10);
-    toDate = sunday.toISOString().slice(0, 10);
-  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Invalid date" });
+  const [fromDate, toDate] = rangeOf(date, String(req.query.range ?? "day"));
 
   try {
     const token = await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
@@ -696,15 +704,12 @@ router.get("/basecamp-compare", async (req, res) => {
           : and(gte(timeEntriesTable.date, fromDate), lte(timeEntriesTable.date, toDate))
       );
 
-    // Match by basecampTimeEntryId first, then by date+hours similarity
-    const localSyncedIds = new Set(localRows.filter(r => r.basecampTimeEntryId).map(r => r.basecampTimeEntryId));
-    const synced: typeof uniqueBcEntries = [];
-    const basecampOnly: typeof uniqueBcEntries = [];
+    const localSyncedIds = new Set<string>(localRows.flatMap((r: { basecampTimeEntryId: string | null }) => r.basecampTimeEntryId ?? []));
 
-    // Settle unconfirmed dispatches first, so they can't be offered for pull or push.
+    // Settle unconfirmed dispatches first, so they can't be offered for push again.
     for (const lr of localRows) {
       if (lr.basecampSynced || !(await getSetting(`bcPending:${lr.id}`))) continue;
-      const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds as Set<string>);
+      const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds);
       if (!copy) continue;
       lr.basecampSynced = true;
       lr.basecampTimeEntryId = copy.id;
@@ -712,60 +717,68 @@ router.get("/basecamp-compare", async (req, res) => {
       await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
       await db.delete(settingsTable).where(eq(settingsTable.key, `bcPending:${lr.id}`));
     }
-
-    for (const bc of uniqueBcEntries) {
-      if (localSyncedIds.has(bc.id)) {
-        synced.push(bc);
-      } else {
-        // Secondary match: same date, same hours, same ticket, not already claimed
-        const similarLocal = localRows.find(lr =>
-          !lr.basecampTimeEntryId && !lr.basecampSynced &&
-          lr.date === bc.date &&
-          Math.abs(lr.durationHours - bc.hours) < 0.02 &&
-          namesTicket(`${bc.parsedTicketId ?? ""} ${bc.description}`, lr.ticketId)
-        );
-        if (similarLocal) {
-          // Remember an exact copy, or the next dispatch would log it again. A
-          // looser match is only a guess, and a wrong link could later delete
-          // someone's hand-logged time.
-          if (findRemoteCopy([bc], similarLocal, bc.date, new Set())) {
-            similarLocal.basecampSynced = true;
-            similarLocal.basecampTimeEntryId = bc.id;
-            await db.update(timeEntriesTable)
-              .set({ basecampSynced: true, basecampTimeEntryId: bc.id })
-              .where(eq(timeEntriesTable.id, similarLocal.id));
-          }
-          synced.push(bc);
-        } else {
-          basecampOnly.push(bc);
-        }
-      }
+    // Link exact copies, so editing or deleting a row also updates Basecamp. A
+    // looser match is only a guess, and a wrong link could delete hand-logged time.
+    for (const lr of localRows) {
+      if (lr.basecampSynced) continue;
+      const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds);
+      if (!copy) continue;
+      lr.basecampSynced = true;
+      lr.basecampTimeEntryId = copy.id;
+      localSyncedIds.add(copy.id);
+      await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
     }
 
-    // localOnly: entries in DB that are not in Basecamp yet
-    const localOnly = localRows.filter(lr => !lr.basecampSynced);
+    const remote = [];
+    for (const bc of uniqueBcEntries) {
+      const linked = localRows.find((l: { basecampTimeEntryId: string | null }) => l.basecampTimeEntryId === bc.id);
+      const ticketId = linked?.ticketId ?? bc.parsedTicketId ?? (bc.todoItemId ? await todoTicket(bc.todoItemId, auth) : undefined);
+      remote.push({ ...bc, ticketId });
+    }
+
+    const rows = reconcile(localRows, remote);
+    // Hours Basecamp already covers are logged: flag them so no dispatch posts them again.
+    for (const row of rows) {
+      if (row.status !== "synced" && row.status !== "extra") continue;
+      for (const l of row.local) {
+        if (l.basecampSynced) continue;
+        l.basecampSynced = true;
+        await db.update(timeEntriesTable).set({ basecampSynced: true }).where(eq(timeEntriesTable.id, l.id));
+      }
+    }
 
     res.json({
       fromDate,
       toDate,
-      synced: synced.length,
-      localOnly: localOnly.map(r => ({
-        id: r.id,
-        date: r.date,
-        startTime: r.startTime,
-        endTime: r.endTime,
-        ticketId: r.ticketId,
-        description: r.description,
-        durationHours: r.durationHours,
-        basecampSynced: r.basecampSynced,
+      rows: rows.map(r => ({
+        ...r,
+        local: r.local.map(l => ({
+          id: l.id, date: l.date, startTime: l.startTime, endTime: l.endTime, ticketId: l.ticketId,
+          description: l.description, durationHours: l.durationHours, basecampSynced: !!l.basecampSynced,
+        })),
       })),
-      basecampOnly,
     });
   } catch (err: any) {
     const detail = err?.response?.data ?? err?.message ?? "Basecamp compare failed";
     req.log.error({ err, detail }, "basecamp-compare failed");
     res.status(500).json({ error: typeof detail === "string" ? detail : err?.message ?? "Basecamp compare failed" });
   }
+});
+
+// POST /api/entries/basecamp-mark: "this is already in Basecamp" (or take that back).
+// No remote id is stored, so later edits never delete someone's hand-logged time.
+router.post("/basecamp-mark", async (req, res) => {
+  const parsed = z.object({ ids: z.array(z.number().int()).min(1).max(500), logged: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  const { ids, logged } = parsed.data;
+  const rows = await db.select().from(timeEntriesTable).where(inArray(timeEntriesTable.id, ids));
+  let changed = 0;
+  for (const row of rows) {
+    if (row.basecampTimeEntryId || !!row.basecampSynced === logged) continue;
+    await db.update(timeEntriesTable).set({ basecampSynced: logged }).where(eq(timeEntriesTable.id, row.id));
+    changed++;
+  }
+  res.json({ changed });
 });
 
 // ─────────────────────────────────────────────────────────
@@ -796,14 +809,17 @@ router.post("/basecamp-pull", async (req, res) => {
     try {
       const [already] = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.basecampTimeEntryId, entry.id));
       if (already) continue;
-      // Use user-provided times or estimate (start at 09:00, end = start + hours)
-      let startTime = entry.startTime ?? "09:00";
+      // Basecamp has no clock times: by default append after the day's last entry.
+      const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, entry.date));
+      const startTime = entry.startTime ?? sameDay.map((r: { endTime: string }) => r.endTime).sort().at(-1) ?? "09:00";
       let endTime = entry.endTime;
       if (!endTime) {
         const [sh, sm] = startTime.split(":").map(Number);
         const totalMins = sh * 60 + sm + Math.round(entry.hours * 60);
         endTime = `${String(Math.floor(totalMins / 60)).padStart(2, "0")}:${String(totalMins % 60).padStart(2, "0")}`;
       }
+      const invalid = spanError({ date: entry.date, startTime, endTime }, sameDay);
+      if (invalid) throw new Error(invalid);
 
       const ticketId = normalizeTicketId(entry.parsedTicketId || entry.description.split(/\s/)[0] || "UNKNOWN");
 
@@ -1333,6 +1349,13 @@ router.post("/generate-email-preview", async (req, res) => {
   }
 });
 
+// POST /api/entries/email-html: what the edited text will look like when sent.
+router.post("/email-html", async (req, res) => {
+  const parsed = z.object({ body: z.string().max(100_000) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  res.json({ html: emailHtml(parsed.data.body, (await getCredential("jira.baseUrl", "JIRA_BASE_URL")) ?? "") });
+});
+
 // ─────────────────────────────────────────────────────────
 // POST /api/entries/submit-day
 // ─────────────────────────────────────────────────────────
@@ -1366,12 +1389,17 @@ async function submitDay(req: Request, res: Response) {
     emailBody: z.string().optional(),
     emailSubject: z.string().optional(),
     resendEmail: z.boolean().optional().default(false),
+    entryIds: z.array(z.number().int()).optional(),
+    // Report which to-do each entry would go to, without writing anything.
+    dryRun: z.boolean().optional().default(false),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
-  const { date, resendEmail, sendEmail, pushToBasecamp, emailBody: previewBody, emailSubject: previewSubject } = parsed.data;
-  const entries = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+  const { date, resendEmail, pushToBasecamp, entryIds, dryRun, emailBody: previewBody, emailSubject: previewSubject } = parsed.data;
+  const sendEmail = parsed.data.sendEmail && !dryRun;
+  const dayEntries = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+  const entries = entryIds ? dayEntries.filter((e: { id: number }) => entryIds.includes(e.id)) : dayEntries;
 
   const result: {
     emailSent: boolean;
@@ -1380,12 +1408,14 @@ async function submitDay(req: Request, res: Response) {
     basecampErrors: string[];
     basecampSkipped: string[];
     totalEntries: number;
+    plan: { entryId: number; date: string; ticketId: string; hours: number; todo: "existing" | "new" | "logged"; assign: boolean }[];
   } = {
     emailSent: false,
     basecampPushed: 0,
     basecampErrors: [],
     basecampSkipped: [],
     totalEntries: entries.length,
+    plan: [],
   };
 
   // ─── EMAIL ─────────────────────────────────────────────
@@ -1434,7 +1464,7 @@ async function submitDay(req: Request, res: Response) {
         to: toEmails,
         subject,
         text: plainBody,
-        html: `<pre style="font-family:monospace;font-size:14px;line-height:1.7;white-space:pre-wrap;max-width:750px;">${plainBody.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</pre>`,
+        html: emailHtml(plainBody, (await getCredential("jira.baseUrl", "JIRA_BASE_URL")) ?? ""),
       };
 
       if (ccEmails?.trim()) {
@@ -1525,15 +1555,15 @@ async function submitDay(req: Request, res: Response) {
        * Searches all sprint lists for a todo matching the ticket number.
        * Uses cache to avoid redundant HTTP calls.
        */
-      async function findTodoInLatestSprint(ticketNumber: string): Promise<{ listId: string; todoId: string; assigneeId: string | null } | null> {
-        const matches: { listId: string; todoId: string; assigneeId: string | null }[] = [];
+      async function findTodoInLatestSprint(ticketNumber: string): Promise<{ listId: string; todoId: string; assigneeId: string | null; content: string } | null> {
+        const matches: { listId: string; todoId: string; assigneeId: string | null; content: string }[] = [];
 
         const unread: string[] = [];
         for (const listId of sortedListIds) {
           try {
             const todos = await fetchSprintListTodos(listId);
             const match = todos.find(t => namesTicket(t.content ?? "", ticketNumber));
-            if (match) matches.push({ listId, todoId: match.todoId, assigneeId: match.assigneeId });
+            if (match) matches.push({ listId, todoId: match.todoId, assigneeId: match.assigneeId, content: match.content });
           } catch (err) {
             // A deleted list (404) holds nothing; any other failure hides todos.
             if ((err as { response?: { status?: number } })?.response?.status !== 404) unread.push(listId);
@@ -1547,19 +1577,50 @@ async function submitDay(req: Request, res: Response) {
         return matches.sort((a, b) => parseInt(b.listId) - parseInt(a.listId))[0];
       }
 
-      /** Assigns an existing todo item to the current user — only called when it's currently unassigned. */
-      async function assignTodoToUser(todoId: string): Promise<boolean> {
+      // Basecamp reports <responsible-party-id>, but only accepts <responsible-party>.
+      const assignment = `<responsible-party>${userId}</responsible-party><notify type="boolean">false</notify>`;
+
+      /** Assigns an existing todo item to the current user — only called when it's unassigned. */
+      async function assignTodoToUser(todoId: string, content: string): Promise<boolean> {
         try {
-          const r = await axios.put(
+          // `content` comes from Basecamp's XML, so it is already escaped.
+          await axios.put(
             `https://jintech.basecamphq.com/todo_items/${todoId}.xml`,
-            `<todo-item><responsible-party-id>${userId}</responsible-party-id></todo-item>`,
+            `<todo-item><content>${content}</content>${assignment}</todo-item>`,
             { auth, headers: { "Content-Type": "application/xml" } }
           );
-          return r.status >= 200 && r.status < 300;
+          return true;
         } catch (err: unknown) {
           req.log.warn({ err: err instanceof Error ? err.message : err, todoId }, "Failed to assign existing Basecamp todo to user");
           return false;
         }
+      }
+
+      const ownTickets = new Map<string, boolean | undefined>();
+
+      /** Is, or ever was, assigned to me in Jira. Undefined when Jira can't say. */
+      async function isMyTicket(ticketKey: string): Promise<boolean | undefined> {
+        if (!ownTickets.has(ticketKey)) {
+          const [rawBaseUrl, email, jiraToken] = await Promise.all([
+            getCredential("jira.baseUrl", "JIRA_BASE_URL"),
+            getCredential("jira.userEmail", "JIRA_USER_EMAIL"),
+            getCredential("jira.apiToken", "JIRA_API_TOKEN"),
+          ]);
+          let mine: boolean | undefined;
+          if (rawBaseUrl && email && jiraToken) {
+            try {
+              const r = await axios.get(`${rawBaseUrl.replace(/\/$/, "")}/rest/api/3/search/jql`, {
+                params: { jql: `key = "${ticketKey}" AND assignee WAS currentUser()`, fields: "key" },
+                auth: { username: email, password: jiraToken },
+              });
+              mine = r.data.issues.length > 0;
+            } catch (err) {
+              req.log.warn({ err: err instanceof Error ? err.message : err, ticketKey }, "Jira ownership check failed");
+            }
+          }
+          ownTickets.set(ticketKey, mine);
+        }
+        return ownTickets.get(ticketKey);
       }
 
       async function getJiraTicketInfo(ticketKey: string): Promise<{
@@ -1702,7 +1763,7 @@ async function submitDay(req: Request, res: Response) {
       }
 
       async function createTodoInList(listId: string, content: string, assignToUser: boolean): Promise<string | null> {
-        const responsibleParty = assignToUser ? `<responsible-party-id>${userId}</responsible-party-id>` : "";
+        const responsibleParty = assignToUser ? assignment : "";
         const xmlBody = `<todo-item><content>${escapeXml(content)}</content>${responsibleParty}</todo-item>`;
 
         try {
@@ -1726,7 +1787,7 @@ async function submitDay(req: Request, res: Response) {
               setCachedSprintList(listId, {
                 ...existing,
                 todos: [...existing.todos, {
-                  listId, todoId: newTodoId, content,
+                  listId, todoId: newTodoId, content: escapeXml(content),
                   assigneeId: assignToUser ? (userId ?? null) : null,
                 }],
               });
@@ -1808,18 +1869,30 @@ async function submitDay(req: Request, res: Response) {
         }
         const ticketNumber = ticketMatch[0];
 
+        const planned = (todo: "existing" | "new" | "logged", assign = false) =>
+          result.plan.push({ entryId: entry.id, date, ticketId: ticketNumber, hours: entry.durationHours, todo, assign });
         try {
           // An earlier attempt whose outcome is unknown: look before posting again.
           const pendingTodo = await getSetting(`bcPending:${entry.id}`);
           if (pendingTodo) {
             const existing = await findLogged(pendingTodo, entry);
             if (existing) {
-              await markSynced(entry.id, existing);
+              if (dryRun) planned("logged");
+              else await markSynced(entry.id, existing);
               continue;
             }
           }
 
           let todo = await findTodoInLatestSprint(ticketNumber);
+          // Only my own tickets: reviewing or discussing one doesn't make it mine.
+          const mine = !todo?.assigneeId && await isMyTicket(ticketNumber);
+          if (mine === undefined) {
+            result.basecampErrors.push(`Couldn't ask Jira whether ${ticketNumber} is yours, so its to-do stays unassigned`);
+          }
+          if (dryRun) {
+            planned(todo ? "existing" : "new", !!mine);
+            continue;
+          }
 
           if (!todo) {
             const { summary: ticketSummary, issueType, labels, sprintName, error: jiraError } =
@@ -1842,7 +1915,7 @@ async function submitDay(req: Request, res: Response) {
             const isBug = /bug/i.test(issueType);
             // Pick sprint list: prefer Jira sprint field / labels, fallback to bug/task latest
             const targetListId = await findTargetSprintList(sprintName, labels, isBug);
-            let newTodoId = await createTodoInList(targetListId, todoContent, true);
+            let newTodoId = await createTodoInList(targetListId, todoContent, !!mine);
 
             if (!newTodoId) {
               // Location header and body both failed — re-fetch the list to find the newly created todo
@@ -1854,7 +1927,7 @@ async function submitDay(req: Request, res: Response) {
 
             if (newTodoId) {
               // Already assigned to the user via createTodoInList's assignToUser=true.
-              todo = { listId: targetListId, todoId: newTodoId, assigneeId: userId };
+              todo = { listId: targetListId, todoId: newTodoId, assigneeId: mine ? userId : null, content: escapeXml(todoContent) };
               const listName = await fetchListName(targetListId);
               const listLabel = listName ? `"${listName}"` : `list ${targetListId}`;
               result.basecampErrors.push(`Auto-created todo for ${ticketNumber} in ${listLabel}`);
@@ -1862,11 +1935,13 @@ async function submitDay(req: Request, res: Response) {
               result.basecampErrors.push(`Failed to create todo for ${ticketNumber} in list ${targetListId}`);
               continue;
             }
-          } else if (!todo.assigneeId) {
+          } else if (!todo.assigneeId && mine) {
             // Reusing a todo that already existed but was never assigned (e.g. created
             // before this feature existed, or by a Jira sync) — claim it, don't leave
             // logged time sitting on a todo that shows "Assigned to Anyone".
-            await assignTodoToUser(todo.todoId);
+            if (!(await assignTodoToUser(todo.todoId, todo.content))) {
+              result.basecampErrors.push(`Couldn't assign the ${ticketNumber} to-do to you`);
+            }
           }
 
           // Recorded before the request, so a crash or timeout can't lose the fact.
