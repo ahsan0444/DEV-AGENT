@@ -9,7 +9,8 @@
     "build": "pnpm run build:renderer && pnpm run build:server",
     "tauri": "tauri",
     "dev": "tauri dev",
-    "package:mac": "pnpm run build && node ./stage.mjs && tauri build --config src-tauri/tauri.bundle.conf.json"
+    "package": "pnpm run build && node ./stage.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "package:mac": "pnpm run package"
   },
   "dependencies": {
     "@workspace/api-server": "workspace:*",

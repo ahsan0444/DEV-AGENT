@@ -28,5 +28,5 @@ await copy(bindings, "server/node_modules/bindings");
 await copy(uri, "server/node_modules/file-uri-to-path");
 
 // The Node that built the native module is the only one guaranteed to load it.
-await copy(process.execPath, "node");
+await copy(process.execPath, process.platform === "win32" ? "node.exe" : "node");
 console.log(`Staged ${out} with Node ${process.version}`);

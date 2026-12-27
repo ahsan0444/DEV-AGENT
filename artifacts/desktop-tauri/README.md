@@ -1,54 +1,38 @@
-# DevAgent — Tauri shell (local proof-of-concept)
+# DevAgent desktop app (Tauri)
 
-Parallel to `artifacts/desktop` (the Electron app that's actually shipping to
-the team right now) — this is a from-scratch shell using Tauri instead of
-Electron, to test whether it gets rid of Electron's bundled-Chromium
-size/memory cost. **Not a replacement yet** — `artifacts/desktop` stays the
-real distribution until this is validated further and someone decides to
-switch.
+The desktop app for macOS and Windows: a small Rust shell, the Express API
+server with its own Node, and the built UI.
 
-## Why
+## Install
 
-Electron bundles a full Chromium + Node runtime into every app (~100MB+
-before any of your own code). Tauri uses the OS's already-installed webview
-instead (WKWebView on macOS, WebView2 on Windows) — no browser engine
-shipped. Same frontend (devlog), same backend (api-server) — only the native
-shell layer is rewritten, in Rust instead of Electron's Node/JS APIs.
+Get the installer from the repository's **Releases** page, or from the latest
+**Desktop builds** run under **Actions** (under Artifacts).
 
-## Status
+| Computer | File |
+| --- | --- |
+| Mac with Apple silicon (M1 or later) | `DevAgent_*_aarch64.dmg` |
+| Intel Mac | `DevAgent_*_x64.dmg` |
+| Windows 10 or 11 | `DevAgent_*_x64-setup.exe` |
 
-Validated locally on macOS (`pnpm run dev` inside this folder): window opens,
-backend starts, real API traffic flows. Real data migrated over from the
-Postgres-backed dev setup (708 time entries, all 4 service credentials) and
-confirmed working end-to-end.
+The builds are not signed with a paid developer certificate, so the first
+launch is blocked once:
 
-**Encryption key is stored in a plain file** (`<app data dir>/encryption-key.txt`),
-not the OS keychain — the `keyring` crate's macOS backend was tested and
-found unreliable for this unsigned dev binary: `get_password()` silently
-failed to read back what `set_password()` had just written, so every launch
-regenerated a new random key and permanently orphaned every previously
-encrypted credential (confirmed by reproducing it, then confirming the file
-based version persists correctly across a real restart). Electron's own
-`encryption-key.ts` has the identical plain-file fallback for when
-`safeStorage` isn't available — same failure class, same fix. Revisit real
-Keychain integration once this binary is code-signed for packaging.
+- **macOS:** drag DevAgent to Applications and open it. Then go to System
+  Settings, Privacy & Security, and choose **Open Anyway**.
+- **Windows:** on the SmartScreen notice choose **More info**, then **Run
+  anyway**. Windows 10 needs the Microsoft Edge WebView2 runtime, which the
+  installer downloads if it is missing.
 
-Debug build total (Rust shell + Node backend, both processes): **~145MB
-RAM** — before any release-mode optimization, already competitive with a
-typical Electron app's memory footprint. Not yet measured: release-build
-size/memory, or a packaged `.dmg`/installer.
+Then open **Settings** and add your own credentials. Data stays on your
+computer: `~/Library/Application Support/com.devagent.app` on macOS,
+`%APPDATA%\com.devagent.app` on Windows. "Draft my day" needs `git` installed.
 
-**Not done yet** (this was explicitly scoped as "local test" first):
-- Production packaging (`tauri build` → real `.dmg`) — resource-bundling
-  paths in `src-tauri/src/main.rs` are dev-mode-only right now (relative
-  paths via `CARGO_MANIFEST_DIR`), not yet resolved against Tauri's
-  packaged-resource system.
-- Auto-updater equivalent (Electron's `electron-updater` setup doesn't
-  carry over — Tauri has its own updater plugin, not wired up).
-- Windows build (needs a Windows machine/CI runner, same constraint as the
-  Electron build had — Tauri doesn't support cross-compiling Windows from
-  Mac either).
-- Release-mode memory/size measurement.
+## Release a version
+
+Set the version in `src-tauri/tauri.conf.json`, commit, then push a matching
+tag such as `v0.2.0`. The workflow builds all three installers and puts them in
+a draft release for you to publish. Pushing a `build/...` branch builds them
+without a release.
 
 ## How it works
 
@@ -56,10 +40,13 @@ size/memory, or a packaged `.dmg`/installer.
   (`encryption-key.txt`, mode 0600, never overwritten), starts the Node server
   on `127.0.0.1:51737` and opens a window on it. Server output goes to
   `server.log` in the app data folder.
-- A release build runs only from files staged into the `.app` by `stage.mjs`
+- A release build runs only from files staged into the app by `stage.mjs`
   (server, UI, migrations, `better-sqlite3`, Node). `tauri dev` runs from the
   checkout.
-- `pnpm run package:mac` builds, stages and bundles. The app is unsigned.
+- `pnpm run package` builds, stages and bundles for the computer it runs on.
+  The Mac app is ad-hoc signed only.
+- The encryption key is a plain file (`encryption-key.txt` in the app data
+  folder), because the keychain was unreliable for an unsigned binary.
 - The database is snapshotted daily into `backups/` in the app data folder
   (14 kept).
 
@@ -72,7 +59,4 @@ pnpm run build   # builds devlog (frontend) + this package's server bundle
 pnpm run dev     # cargo-compiles the Rust shell (slow first time), opens the window
 ```
 
-Needs Rust installed (`brew install rust` — this repo doesn't vendor a
-toolchain) and `node` on `PATH` (the Rust shell spawns it directly for now;
-production packaging would need to bundle a Node binary as a sidecar
-instead, since a real user's machine may not have Node installed).
+Needs Rust and Node 22 or later.

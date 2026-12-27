@@ -2,6 +2,9 @@
 // A release build runs entirely from files staged into the .app (see
 // ../stage.mjs); a debug build (`tauri dev`) runs from this checkout.
 
+// No console window behind the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use rand::RngCore;
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
@@ -42,6 +45,9 @@ fn spawn_backend(
     log: Option<std::fs::File>,
 ) -> Child {
     let mut cmd = Command::new(node_path);
+    // Keep Windows from opening a console for the server (CREATE_NO_WINDOW).
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     cmd.arg(server_entry);
     cmd.env("PORT", port.to_string());
     // The server must stay on loopback whatever the parent's environment says.
@@ -71,6 +77,7 @@ fn spawn_backend(
 /// launches even when the binary itself hasn't changed.
 fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
     use std::io::Write;
+    #[cfg(unix)]
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     let key_path = data_dir.join("encryption-key.txt");
@@ -85,6 +92,8 @@ fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
                 "{} is damaged; restore it, or delete it and re-enter your credentials",
                 key_path.display()
             );
+            // Windows relies on the user profile's own access rules.
+            #[cfg(unix)]
             std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).ok();
             key
         }
@@ -92,10 +101,11 @@ fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
             let mut bytes = [0u8; 32];
             rand::thread_rng().fill_bytes(&mut bytes);
             let key = hex::encode(bytes);
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            options.mode(0o600);
+            options
                 .open(&key_path)
                 .and_then(|mut f| f.write_all(key.as_bytes()))
                 .expect("failed to write encryption key file");
@@ -136,8 +146,10 @@ fn main() {
                 )
             } else {
                 let dir = app.path().resource_dir().expect("could not resolve resource dir");
-                let at = |p: &str| dir.join(p).to_string_lossy().to_string();
-                (at("node"), at("server/server.mjs"), at("migrations"), at("public"))
+                // Node can't load scripts from Windows' `\\?\` long-path form.
+                let at = |p: &str| dunce::simplified(&dir.join(p)).to_string_lossy().to_string();
+                let node = if cfg!(windows) { "node.exe" } else { "node" };
+                (at(node), at("server/server.mjs"), at("migrations"), at("public"))
             };
             let sqlite_path = data_dir.join("devagent.sqlite3");
             let encryption_key = load_or_create_encryption_key(&data_dir);

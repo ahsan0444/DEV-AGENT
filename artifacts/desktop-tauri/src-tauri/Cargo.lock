@@ -573,6 +573,7 @@ dependencies = [
 name = "devagent-tauri"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "hex",
  "rand",
  "tauri",

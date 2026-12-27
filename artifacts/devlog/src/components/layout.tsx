@@ -18,7 +18,7 @@ import {
   CheckCircle2, AlertTriangle, XCircle, Loader2, Sun, Moon, Keyboard,
 } from "lucide-react";
 import { useGetServicesStatus } from "@workspace/api-client-react";
-import { cn } from "@/lib/utils";
+import { cn, MOD } from "@/lib/utils";
 import {
   CommandDialog, CommandInput, CommandList, CommandEmpty,
   CommandGroup, CommandItem, CommandShortcut,
@@ -168,7 +168,7 @@ const SHORTCUT_GROUPS: Array<{ heading: string; items: Array<{ keys: string; lab
   {
     heading: "Global",
     items: [
-      { keys: "⌘K", label: "Open command palette" },
+      { keys: `${MOD}K`, label: "Open command palette" },
       { keys: "?", label: "Show this cheatsheet" },
       { keys: "Esc", label: "Close any dialog" },
     ],
@@ -394,7 +394,7 @@ export function Layout({ children }: LayoutProps) {
               <Keyboard className="w-4 h-4 shrink-0" />
               <span className="font-medium text-sm md:hidden lg:block">Commands</span>
             </span>
-            <kbd className="hidden lg:inline px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px]">⌘K</kbd>
+            <kbd className="hidden lg:inline px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px]">{MOD}K</kbd>
           </button>
           <ThemeToggle />
           <HealthChip onNavigate={() => setMobileOpen(false)} />
