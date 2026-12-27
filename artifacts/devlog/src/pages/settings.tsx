@@ -56,7 +56,7 @@ const SERVICE_META: Record<string, { label: string; icon: React.ReactNode; color
   groq: {
     label: "Groq AI",
     icon: <Zap className="w-5 h-5" />,
-    color: "text-violet-500 dark:text-violet-400",
+    color: "text-primary text-primary",
     description: "Generates AI-enhanced email summaries (free — no credit card)",
     optional: true,
   },
@@ -384,7 +384,7 @@ export default function SettingsPage() {
               <div>
                 <h3 className="text-sm font-semibold text-foreground">Integration Health</h3>
                 <p className="text-xs text-muted-foreground">
-                  {servicesLoading ? "Checking connections…" : servicesError ? "Can't reach the API server." : needsAttention > 0 ? `${needsAttention} service${needsAttention === 1 ? "" : "s"} need attention.` : "All critical services are responding normally."}
+                  {servicesLoading ? "Checking connections…" : servicesError ? "Can't reach the API server." : needsAttention > 0 ? `${needsAttention} service${needsAttention === 1 ? "" : "s"} need attention.` : requiredServices.some(s => !s.configured) ? `${requiredServices.filter(s => !s.configured).length} of ${requiredServices.length} services still to set up.` : "All services are connected."}
                 </p>
               </div>
             </div>

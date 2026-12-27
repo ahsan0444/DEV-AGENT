@@ -54,7 +54,7 @@ import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
   Send, Search, GripVertical, ChevronsRight, GitCommit,
   Copy, Check, FastForward, PanelRightClose, PanelRightOpen,
-  Flame, TrendingUp, Activity, Mic2, Loader2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
+  Activity, Mic2, Loader2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
   Circle, PlusCircle
 } from "lucide-react";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -202,7 +202,7 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
       >
         <div
           className={`w-3 h-3 rounded-full bg-background border-2 flex items-center justify-center transition-colors ${
-            isDragging ? "border-primary" : "border-primary/60 group-hover:border-primary"
+            isDragging ? "border-primary" : "border-border group-hover:border-foreground/40"
           }`}
         >
           <GripVertical className="w-3 h-3 -ml-[3px] text-muted-foreground/0 group-hover:text-muted-foreground/70 transition-colors" />
@@ -211,15 +211,16 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
 
       {/* Card */}
       <div
-        className={`flex-1 min-w-0 bg-card border border-l-4 ${TICKET_COLORS[color].edge} rounded-xl p-4 transition-all duration-200 ${
-          isDragging ? "shadow-xl border-primary/60 scale-[1.01]" : "border-y-border border-r-border hover-lift"
+        className={`flex-1 min-w-0 bg-card border rounded-xl p-4 transition-all duration-200 ${
+          isDragging ? "shadow-xl border-primary/60 scale-[1.01]" : "border-border hover:border-foreground/25 transition-colors"
         }`}
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <Badge variant="outline" className={`font-mono text-[11px] shrink-0 text-ink font-bold ${TICKET_COLORS[color].fill}`}>
+            <span className="flex items-center gap-2 font-mono text-xs font-semibold text-foreground shrink-0">
+              <span aria-hidden className={`w-2.5 h-2.5 rounded-sm ${TICKET_COLORS[color].fill}`} />
               {entry.ticketId}
-            </Badge>
+            </span>
           </div>
 
           {/* Duration pill — replaced by action icons on hover (hover-only, so hidden
@@ -260,15 +261,10 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
         <p className="text-sm text-foreground/90 leading-relaxed line-clamp-2 mb-3">{entry.description}</p>
 
         <div className="flex items-center gap-2">
-          {entry.basecampSynced ? (
-            <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-wider">
-              <Check className="w-3 h-3" /> Synced
-            </span>
-          ) : (
-            <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-wider">
-              <RefreshCw className="w-3 h-3" /> Pending Sync
-            </span>
-          )}
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${entry.basecampSynced ? "bg-emerald-500" : "bg-amber-500"}`} />
+            {entry.basecampSynced ? "Synced" : "Not synced"}
+          </span>
         </div>
       </div>
     </div>
@@ -400,7 +396,6 @@ export default function DailyLog() {
   // Was hardcoded 09:00-17:00 / 8h in three separate files — now one configurable source.
   const workdayStart: string = appSettings?.workdayStart || "09:00";
   const targetHours: number = appSettings?.targetHoursPerDay ?? 8;
-  const workdayStartHour = parseInt(workdayStart.split(":")[0], 10) + parseInt(workdayStart.split(":")[1], 10) / 60;
 
   const {
     jiraTickets, isJiraLoading, isJiraError, refetchJira,
@@ -450,25 +445,6 @@ export default function DailyLog() {
   const totalHours = localEntries.reduce((s, e) => s + e.durationHours, 0);
   const isViewingToday = dateFnsIsToday(currentDate);
 
-  /** 0–100 percent of the configured workday target */
-  const workdayProgress = Math.min((totalHours / targetHours) * 100, 100);
-
-  /**
-   * Status label shown in the header.
-   * When viewing today: compare hours logged to "expected" by this hour,
-   * using the configurable workday start + target from Settings.
-   */
-  const workdayStatus: { label: string; color: string; Icon: typeof Activity } | null = (() => {
-    if (!isViewingToday || localEntries.length === 0) return null;
-    if (totalHours >= targetHours) return { label: "Crushing it!", color: "text-green-500 dark:text-green-400", Icon: Flame };
-    const now = currentMinute;
-    const hourOfDay = now.getHours() + now.getMinutes() / 60;
-    const expectedHours = Math.max(0, Math.min(targetHours, hourOfDay - workdayStartHour));
-    if (expectedHours <= 0) return null;
-    const ratio = totalHours / expectedHours;
-    if (ratio >= 0.9) return { label: "On track", color: "text-primary", Icon: TrendingUp };
-    return { label: "Behind", color: "text-amber-600 dark:text-amber-400", Icon: Activity };
-  })();
 
   // Entries interleaved with detected gaps (>=10 min) between them, starting
   // from the configured workday start — previously a gap was only ever
@@ -495,11 +471,6 @@ export default function DailyLog() {
     return rows;
   }, [localEntries, slots]);
 
-  /** Hours per unique ticket — shown in header summary */
-  const hoursPerTicket = useMemo(() => localEntries.reduce<Record<string, number>>((acc, e) => {
-    acc[e.ticketId] = (acc[e.ticketId] || 0) + e.durationHours;
-    return acc;
-  }, {}), [localEntries]);
 
   const groupedMyTickets = useMemo(() => myJiraTickets.reduce<Record<string, JiraTicketDetail[]>>((acc, t) => {
     const cat = t.statusCategory || "To Do";
@@ -646,45 +617,6 @@ export default function DailyLog() {
                     <LiveClock />
                   </span>
                 </div>
-
-                {/* Workday progress — target from Settings */}
-                <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-muted/30 border border-border shrink-0">
-                  <div className="w-16 h-1.5 rounded-full bg-muted/30 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-1000 ${
-                        workdayProgress >= 100
-                          ? "bg-gradient-to-r from-green-400 to-emerald-500"
-                          : workdayProgress >= 50
-                          ? "bg-gradient-to-r from-primary to-violet-400"
-                          : "bg-gradient-to-r from-primary/70 to-primary"
-                      }`}
-                      style={{ width: `${workdayProgress}%` }}
-                    />
-                  </div>
-                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                    {totalHours.toFixed(1)}<span className="text-muted-foreground/50">/{targetHours}h</span>
-                  </span>
-                </div>
-
-                {/* Status label */}
-                {workdayStatus && (
-                  <div className={`hidden lg:flex items-center gap-1 text-[10px] font-semibold shrink-0 ${workdayStatus.color}`}>
-                    <workdayStatus.Icon className="w-3 h-3" />
-                    {workdayStatus.label}
-                  </div>
-                )}
-
-                {/* Per-ticket pills — in center so they overflow-hidden naturally, never push action buttons */}
-                {Object.keys(hoursPerTicket).length > 0 && (
-                  <div className="hidden xl:flex items-center gap-1 min-w-0 overflow-hidden">
-                    {Object.entries(hoursPerTicket).slice(0, 3).map(([ticket, hours]) => (
-                      <span key={ticket} className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-muted/30 border border-border text-muted-foreground flex items-center gap-1 shrink-0 max-w-[120px]">
-                        <span className="truncate">{ticket}</span>
-                        <span className="text-primary shrink-0">{hours.toFixed(1)}h</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
 
               {/* ── RIGHT: icon-only utility actions ── */}
@@ -729,11 +661,11 @@ export default function DailyLog() {
                       {copied ? "Copied!" : "Copy log as text"}
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBulkImportOpen(true)}>
-                      <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                      <FileText className="w-3.5 h-3.5 text-primary text-primary" />
                       Bulk import logs
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setDraftDayOpen(true)}>
-                      <GitCommit className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                      <GitCommit className="w-3.5 h-3.5 text-primary text-primary" />
                       Draft my day
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBcSyncOpen(true)}>
@@ -757,7 +689,7 @@ export default function DailyLog() {
                         );
                       }}
                     >
-                      <Mic2 className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                      <Mic2 className="w-3.5 h-3.5 text-primary text-primary" />
                       Generate standup
                     </DropdownMenuItem>
                     <DropdownMenuItem
@@ -776,7 +708,7 @@ export default function DailyLog() {
                         );
                       }}
                     >
-                      <CalendarRange className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                      <CalendarRange className="w-3.5 h-3.5 text-primary text-primary" />
                       Weekly summary
                     </DropdownMenuItem>
                   </DropdownMenuContent>
@@ -854,7 +786,7 @@ export default function DailyLog() {
                 <Button
                   onClick={() => setSubmitModalOpen(true)}
                   disabled={localEntries.length === 0 || entriesError}
-                  className="bg-primary hover:bg-primary-border text-white h-9 px-3.5 text-xs font-semibold gap-1.5"
+                  className="bg-primary hover:bg-primary-border text-primary-foreground h-9 px-3.5 text-xs font-semibold gap-1.5"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Dispatch</span>
@@ -862,17 +794,6 @@ export default function DailyLog() {
               </div>
             </div>
 
-            {/* ── Progress bar — bottom of header (8h workday tracker) ── */}
-            <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-muted/30">
-              <div
-                className={`h-full transition-all duration-1000 ease-out ${
-                  workdayProgress >= 100
-                    ? "bg-gradient-to-r from-green-400 to-emerald-500 shadow-[0_0_8px_rgba(74,222,128,0.5)]"
-                    : "bg-gradient-to-r from-primary/80 to-violet-400"
-                }`}
-                style={{ width: `${workdayProgress}%` }}
-              />
-            </div>
           </header>
 
           {/* ─ Entries list ─ */}
@@ -1108,7 +1029,7 @@ export default function DailyLog() {
                             .map(([statusName, items]) => {
                               const dot =
                                 statusName === "In Progress" ? "bg-amber-400"
-                                : statusName.includes("Review") ? "bg-purple-400"
+                                : statusName.includes("Review") ? "bg-primary"
                                 : statusName.includes("QA") || statusName.includes("Test") ? "bg-cyan-400"
                                 : "bg-blue-400";
                               return (
@@ -1198,7 +1119,7 @@ export default function DailyLog() {
         <DialogContent className="sm:max-w-[520px] bg-popover border-border text-foreground">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold tracking-tight flex items-center gap-2">
-              <Mic2 className="w-4 h-4 text-violet-400" />
+              <Mic2 className="w-4 h-4 text-primary" />
               Daily Standup
             </DialogTitle>
             <DialogDescription className="text-muted-foreground text-sm">
@@ -1251,7 +1172,7 @@ export default function DailyLog() {
               <Button
                 size="sm"
                 disabled={!standupText || isGeneratingStandup}
-                className="bg-violet-600 hover:bg-violet-500 text-white text-xs gap-1.5"
+                className="bg-primary hover:bg-primary text-primary-foreground text-xs gap-1.5"
                 onClick={() => {
                   navigator.clipboard.writeText(standupText).then(() => {
                     setStandupCopied(true);
@@ -1272,7 +1193,7 @@ export default function DailyLog() {
         <DialogContent className="sm:max-w-[560px] bg-popover border-border text-foreground">
           <DialogHeader>
             <DialogTitle className="text-lg font-bold tracking-tight flex items-center gap-2">
-              <CalendarRange className="w-4 h-4 text-violet-400" />
+              <CalendarRange className="w-4 h-4 text-primary" />
               Weekly Summary
             </DialogTitle>
             <DialogDescription className="text-muted-foreground text-sm">
@@ -1345,7 +1266,7 @@ export default function DailyLog() {
               <Button
                 size="sm"
                 disabled={!weeklySummaryResult || isGeneratingWeeklySummary}
-                className="bg-violet-600 hover:bg-violet-500 text-white text-xs gap-1.5"
+                className="bg-primary hover:bg-primary text-primary-foreground text-xs gap-1.5"
                 onClick={() => {
                   if (!weeklySummaryResult) return;
                   navigator.clipboard.writeText(weeklySummaryResult.summary).then(() => {
@@ -1365,7 +1286,7 @@ export default function DailyLog() {
       {/* ══ Mobile Quick Add FAB (hidden on md+) ═══════════ */}
       <button
         onClick={() => setMobileQuickAddOpen(true)}
-        className="md:hidden fixed bottom-6 right-6 z-50 h-13 w-13 flex items-center justify-center rounded-full bg-primary shadow-lg shadow-primary/30 text-white active:scale-95 transition-transform"
+        className="md:hidden fixed bottom-6 right-6 z-50 h-13 w-13 flex items-center justify-center rounded-full bg-primary shadow-lg shadow-primary/30 text-primary-foreground active:scale-95 transition-transform"
         aria-label="Open Quick Add"
       >
         <Search className="w-5 h-5" />
@@ -1437,7 +1358,7 @@ export default function DailyLog() {
                           return rank(a) - rank(b);
                         })
                         .map(([statusName, items]) => {
-                          const dot = statusName === "In Progress" ? "bg-amber-400" : statusName.includes("Review") ? "bg-purple-400" : statusName.includes("QA") || statusName.includes("Test") ? "bg-cyan-400" : "bg-blue-400";
+                          const dot = statusName === "In Progress" ? "bg-amber-400" : statusName.includes("Review") ? "bg-primary" : statusName.includes("QA") || statusName.includes("Test") ? "bg-cyan-400" : "bg-blue-400";
                           return (
                             <div key={statusName}>
                               <h4 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1.5 flex items-center gap-1.5">
@@ -1494,18 +1415,17 @@ function TicketCard({ ticket, onClick }: { ticket: Pick<JiraTicketDetail, "key" 
 
 function IntegrationErrorPanel({ label, onRetry }: { label: string; onRetry: () => void }) {
   return (
-    <div className="mx-1 mt-2 p-3 rounded-lg border border-red-500/20 bg-red-500/10 text-xs text-red-400 space-y-2">
-      <p className="font-semibold">Couldn't load {label}</p>
-      <p className="text-red-400/80">Check the credential in Settings → Services, then retry.</p>
+    <div className="mx-1 mt-2 p-3 rounded-lg border border-border bg-card text-xs space-y-2">
+      <p className="flex items-center gap-1.5 font-semibold text-foreground">
+        <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-destructive" />
+        Couldn't load {label}
+      </p>
+      <p className="text-muted-foreground">Check the credential in Settings → Services, then retry.</p>
       <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={onRetry}
-          className="px-2 py-1 rounded border border-red-500/30 hover:bg-red-500/10 transition-colors"
-        >
+        <button type="button" onClick={onRetry} className="px-2.5 py-1 rounded-md border border-border text-foreground font-medium hover:bg-accent transition-colors">
           Retry
         </button>
-        <Link href="/settings" className="px-2 py-1 rounded border border-red-500/30 hover:bg-red-500/10 transition-colors">
+        <Link href="/settings" className="px-2.5 py-1 rounded-md border border-border text-foreground font-medium hover:bg-accent transition-colors">
           Open Settings
         </Link>
       </div>

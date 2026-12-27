@@ -125,20 +125,20 @@ export function MonthStrip({ date, today, targetHours, onSelect }: MonthStripPro
             >
               <span
                 className={cn(
-                  "relative w-full max-w-5 h-9 rounded overflow-hidden border border-transparent",
-                  missedDay ? "border-2 border-dashed border-amber-600 dark:border-t2"
+                  "relative w-full max-w-4 h-8 rounded-sm overflow-hidden border border-transparent",
+                  missedDay ? "border-dashed border-amber-600 dark:border-amber-500"
                     : day.status === "off" || day.status === "future" ? "bg-muted/40" : "bg-muted",
                 )}
               >
                 <span
-                  className={cn("absolute inset-x-0 bottom-0", day.status === "full" ? "bg-emerald-500 dark:bg-t3" : "bg-primary")}
+                  className={cn("absolute inset-x-0 bottom-0", day.status === "full" ? "bg-primary" : "bg-primary/45")}
                   style={{ height: `${day.fill * 100}%` }}
                 />
               </span>
               <span
                 className={cn(
                   "font-mono text-[9px] leading-none tabular-nums",
-                  day.date === today ? "font-bold text-primary dark:text-indigo-300"
+                  day.date === today ? "font-bold text-primary text-primary"
                     : missedDay ? "text-amber-700 dark:text-amber-400"
                     : selected ? "text-foreground"
                     : day.status === "off" || day.status === "future" ? "text-muted-foreground/60" : "text-muted-foreground",
@@ -188,16 +188,16 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
   return (
     <section aria-label="Day timeline">
       <div className="flex items-baseline gap-2 mb-2">
-        <span className={cn("text-5xl font-extrabold leading-none tracking-tight tabular-nums", logged >= targetHours * 60 ? "text-emerald-600 dark:text-t3" : "text-foreground")}>
+        <span className={cn("text-4xl font-semibold leading-none tracking-tight tabular-nums", "text-foreground")}>
           {formatMinutes(logged)}
         </span>
         <span className="text-sm text-muted-foreground">of {targetHours}h logged</span>
         {unlogged > 0 && (
-          <span className="ml-auto text-sm font-semibold text-amber-700 dark:text-t2">{formatMinutes(unlogged)} unlogged</span>
+          <span className="ml-auto text-sm text-amber-700 dark:text-amber-400">{formatMinutes(unlogged)} unlogged</span>
         )}
       </div>
 
-      <div className="relative h-20 rounded-xl border border-border bg-input">
+      <div className="relative h-16 rounded-lg border border-border bg-input">
         {hours.slice(1, -1).map(h => (
           <span key={h} aria-hidden className="absolute inset-y-0 w-px bg-border/60" style={{ left: `${place(win.start, h, win).width}%` }} />
         ))}
@@ -244,14 +244,14 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
               style={at(toMinutes(entry.startTime), toMinutes(entry.endTime))}
               className={cn(
                 "@container absolute inset-y-1 rounded-md border focus-visible:z-10 transition",
-                "text-ink font-bold hover:brightness-110",
+                "text-white font-semibold border-transparent hover:brightness-125",
                 TICKET_COLORS[colors[entry.ticketId] ?? 0].fill,
                 FOCUS,
               )}
             >
               {/* Full ticket id when it fits, just its number when it nearly does. */}
-              <span className="hidden @min-[4.25rem]:block px-1 truncate font-mono text-[10px]">{entry.ticketId}</span>
-              <span className="hidden @min-[2rem]:block @min-[4.25rem]:hidden truncate font-mono text-[10px]">{entry.ticketId.split("-").pop()}</span>
+              <span className="hidden @min-[5.5rem]:block px-1 truncate font-mono text-[10px]">{entry.ticketId}</span>
+              <span className="hidden @min-[2rem]:block @min-[5.5rem]:hidden truncate font-mono text-[10px]">{entry.ticketId.split("-").pop()}</span>
             </button>
           );
         })}

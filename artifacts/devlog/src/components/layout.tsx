@@ -54,8 +54,8 @@ function DevAgentIcon({ className }: { className?: string }) {
         </linearGradient>
         <linearGradient id="da-sym" x1="4" y1="8" x2="32" y2="28" gradientUnits="userSpaceOnUse">
           <stop stopColor="#d8b4fe"/>
-          <stop offset="0.5" stopColor="#a78bfa"/>
-          <stop offset="1" stopColor="#6366f1"/>
+          <stop offset="0.5" stopColor="#60a5fa"/>
+          <stop offset="1" stopColor="#3b82f6"/>
         </linearGradient>
         <filter id="da-glow">
           <feGaussianBlur stdDeviation="1" result="b"/>
@@ -63,7 +63,7 @@ function DevAgentIcon({ className }: { className?: string }) {
         </filter>
       </defs>
       <rect width="36" height="36" rx="8" fill="url(#da-bg)"/>
-      <rect x="0.5" y="0.5" width="35" height="35" rx="7.5" stroke="#7c3aed" strokeOpacity="0.2" strokeWidth="1" fill="none"/>
+      <rect x="0.5" y="0.5" width="35" height="35" rx="7.5" stroke="#2563eb" strokeOpacity="0.2" strokeWidth="1" fill="none"/>
       <g filter="url(#da-glow)">
         <polyline points="7,11 15,18 7,25" stroke="url(#da-sym)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" fill="none"/>
         <line x1="18" y1="24" x2="29" y2="24" stroke="url(#da-sym)" strokeWidth="2.5" strokeLinecap="round"/>

@@ -56,13 +56,12 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 
-  --color-t0: #a78bfa;
-  --color-t1: #4ea8ff;
-  --color-t2: #ffb224;
-  --color-t3: #2ee59d;
-  --color-t4: #ff6b9d;
-  --color-t5: #22d3ee;
-  --color-ink: #0b0d1c;
+  --color-t0: #2563eb;
+  --color-t1: #0f766e;
+  --color-t2: #b45309;
+  --color-t3: #475569;
+  --color-t4: #0369a1;
+  --color-t5: #15803d;
 
   --shadow-mac: var(--shadow-mac-value);
   --shadow-mac-sm: var(--shadow-mac-sm-value);
@@ -74,47 +73,47 @@
 :root {
   color-scheme: light;
 
-  --background: 230 33% 94%;
-  --foreground: 232 45% 11%;
+  --background: 220 16% 96%;
+  --foreground: 222 28% 10%;
 
   --card: 0 0% 100%;
-  --card-foreground: 232 45% 11%;
-  --card-border: 230 22% 80%;
+  --card-foreground: 222 28% 10%;
+  --card-border: 220 13% 86%;
 
   --popover: 0 0% 100%;
-  --popover-foreground: 232 45% 11%;
-  --popover-border: 230 22% 80%;
+  --popover-foreground: 222 28% 10%;
+  --popover-border: 220 13% 86%;
 
-  --primary: 245 80% 56%;
+  --primary: 221 83% 48%;
   --primary-foreground: 0 0% 100%;
-  --primary-border: 243 70% 50%;
+  --primary-border: 221 83% 42%;
 
-  --secondary: 230 30% 90%;
-  --secondary-foreground: 232 45% 11%;
-  --secondary-border: 230 22% 80%;
+  --secondary: 220 14% 93%;
+  --secondary-foreground: 222 28% 10%;
+  --secondary-border: 220 13% 86%;
 
-  --muted: 230 28% 90%;
-  --muted-foreground: 232 18% 34%;
-  --muted-border: 230 22% 76%;
+  --muted: 220 14% 93%;
+  --muted-foreground: 218 12% 36%;
+  --muted-border: 220 13% 80%;
 
-  --accent: 232 40% 92%;
-  --accent-foreground: 232 45% 11%;
-  --accent-border: 230 25% 76%;
+  --accent: 220 14% 92%;
+  --accent-foreground: 222 28% 10%;
+  --accent-border: 220 13% 80%;
 
   --destructive: 0 72% 42%;
   --destructive-foreground: 0 0% 100%;
   --destructive-border: 0 72% 36%;
 
-  --border: 230 22% 80%;
+  --border: 220 13% 86%;
   --input: 0 0% 100%;
-  --ring: 245 80% 56%;
+  --ring: 221 83% 48%;
 
   --sidebar: 0 0% 100%;
-  --sidebar-foreground: 232 45% 11%;
-  --sidebar-border: 230 22% 82%;
-  --sidebar-primary: 243 75% 59%;
+  --sidebar-foreground: 222 28% 10%;
+  --sidebar-border: 220 13% 86%;
+  --sidebar-primary: 221 83% 48%;
   --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 245 80% 56%;
+  --sidebar-accent: 221 83% 48%;
   --sidebar-accent-foreground: 0 0% 100%;
 
   --radius: 0.5rem;
@@ -127,54 +126,53 @@
 }
 
 /* ── Dark theme ─────────────────────────────────────────────────────────
-   Ink-navy layers: rail (darkest) < page < card < popover, so depth reads
-   without relying on hairline borders. Replaces the flat Stitch greys, where
-   every surface shared one lightness. */
+   Neutral graphite layers (rail < page < card < popover) with one blue
+   accent, so depth reads without colour noise. */
 .dark {
   color-scheme: dark;
 
-  --background: 232 34% 9%;
-  --foreground: 233 100% 98%;
+  --background: 220 10% 8%;
+  --foreground: 210 20% 96%;
 
-  --card: 232 30% 15%;
-  --card-foreground: 233 100% 98%;
-  --card-border: 231 24% 29%;
+  --card: 220 9% 12%;
+  --card-foreground: 210 20% 96%;
+  --card-border: 220 8% 21%;
 
-  --popover: 232 30% 17%;
-  --popover-foreground: 233 100% 98%;
-  --popover-border: 231 24% 33%;
+  --popover: 220 9% 14%;
+  --popover-foreground: 210 20% 96%;
+  --popover-border: 220 8% 25%;
 
-  --primary: 243 100% 70%;
-  --primary-foreground: 232 60% 8%;
-  --primary-border: 243 80% 62%;
+  --primary: 213 94% 68%;
+  --primary-foreground: 222 47% 8%;
+  --primary-border: 213 80% 58%;
 
-  --secondary: 232 28% 19%;
-  --secondary-foreground: 233 100% 98%;
-  --secondary-border: 231 24% 31%;
+  --secondary: 220 8% 16%;
+  --secondary-foreground: 210 20% 96%;
+  --secondary-border: 220 8% 25%;
 
-  --muted: 232 27% 20%;
-  --muted-foreground: 230 30% 74%;
-  --muted-border: 231 24% 33%;
+  --muted: 220 8% 16%;
+  --muted-foreground: 216 12% 68%;
+  --muted-border: 220 8% 25%;
 
-  --accent: 234 32% 23%;
-  --accent-foreground: 233 100% 98%;
-  --accent-border: 231 28% 38%;
+  --accent: 220 8% 19%;
+  --accent-foreground: 210 20% 96%;
+  --accent-border: 220 8% 30%;
 
   --destructive: 0 72% 52%;
   --destructive-foreground: 0 0% 100%;
   --destructive-border: 0 72% 44%;
 
-  --border: 231 24% 29%;
-  --input: 232 34% 12%;
-  --ring: 243 100% 72%;
+  --border: 220 8% 21%;
+  --input: 220 10% 10%;
+  --ring: 213 94% 68%;
 
-  --sidebar: 234 45% 5%;
-  --sidebar-foreground: 233 100% 98%;
-  --sidebar-border: 231 24% 19%;
-  --sidebar-primary: 243 100% 70%;
-  --sidebar-primary-foreground: 232 60% 8%;
-  --sidebar-accent: 243 100% 70%;
-  --sidebar-accent-foreground: 232 60% 8%;
+  --sidebar: 220 11% 6%;
+  --sidebar-foreground: 210 20% 96%;
+  --sidebar-border: 220 9% 15%;
+  --sidebar-primary: 213 94% 68%;
+  --sidebar-primary-foreground: 222 47% 8%;
+  --sidebar-accent: 213 94% 68%;
+  --sidebar-accent-foreground: 222 47% 8%;
 
   --radius: 0.5rem;
   --elevate-1: rgba(255, 255, 255, 0.05);

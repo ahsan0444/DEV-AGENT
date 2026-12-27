@@ -51,9 +51,9 @@ function SummaryCard({ label, value, sub, icon }: { label: string; value: string
 // glance, unlike the old 12 shades of one purple (which read as nearly the
 // same color side by side), and no longer hardcoded against a dark-only bg.
 const CHART_COLORS = [
-  "#6366f1", "#06b6d4", "#f59e0b", "#ec4899",
-  "#10b981", "#8b5cf6", "#f43f5e", "#14b8a6",
-  "#eab308", "#3b82f6", "#a855f7", "#84cc16",
+  "#3b82f6", "#06b6d4", "#f59e0b", "#ec4899",
+  "#10b981", "#0f766e", "#f43f5e", "#14b8a6",
+  "#eab308", "#3b82f6", "#0284c7", "#84cc16",
 ];
 
 const AXIS_TICK = { fontSize: 10, fill: "hsl(var(--muted-foreground))" };

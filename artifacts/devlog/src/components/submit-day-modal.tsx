@@ -296,7 +296,7 @@ export function SubmitDayModal({
                       <Mail className="w-3.5 h-3.5 text-primary" />
                       <span className="text-xs font-semibold">Dispatch Preview</span>
                       {emailPreview?.aiEnhanced && (
-                        <Badge className="bg-violet-500/20 text-violet-600 dark:text-violet-300 border-violet-500/30 text-[10px] gap-1 px-2 py-0.5">
+                        <Badge className="bg-primary/20 text-primary text-primary border-primary/30 text-[10px] gap-1 px-2 py-0.5">
                           <Sparkles className="w-2.5 h-2.5" /> AI Summary
                         </Badge>
                       )}

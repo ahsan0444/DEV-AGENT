@@ -330,7 +330,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
       <DialogContent onInteractOutside={e => e.preventDefault()} className="sm:max-w-[740px] max-h-[90vh] p-0 gap-0 bg-card border-border text-foreground flex flex-col overflow-hidden">
         <DialogHeader className="shrink-0 px-6 py-4 border-b border-border space-y-0.5">
           <DialogTitle className="text-lg font-bold tracking-tight flex items-center gap-2">
-            <FileText className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+            <FileText className="w-4 h-4 text-primary text-primary" />
             Bulk Import Logs
           </DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
@@ -359,7 +359,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
                 <button
                   type="button"
                   onClick={() => setText(SAMPLE_TEXT)}
-                  className="ml-auto text-[11px] font-normal text-violet-600 dark:text-violet-400 hover:underline"
+                  className="ml-auto text-[11px] font-normal text-primary text-primary hover:underline"
                 >
                   Load sample
                 </button>
@@ -394,7 +394,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
                   size="sm"
                   disabled={!text.trim() || isParsing}
                   onClick={handleParse}
-                  className="bg-violet-600 hover:bg-violet-500 text-white text-xs gap-1.5"
+                  className="bg-primary hover:bg-primary text-primary-foreground text-xs gap-1.5"
                 >
                   {isParsing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Parse Log
@@ -493,7 +493,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
                 {Object.entries(byDate).map(([date, dateRowsForDate]) => (
                   <div key={date}>
                     <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2 flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-primary" />
                       {new Date(date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric" })}
                       <span className="text-muted-foreground/50 ml-auto">
                         {dateRowsForDate.length} entries · {dateRowsForDate.reduce((s, r) => {
@@ -545,7 +545,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
                   size="sm"
                   disabled={selected.size === 0 || isImporting}
                   onClick={handleImport}
-                  className="bg-violet-600 hover:bg-violet-500 text-white text-xs gap-1.5"
+                  className="bg-primary hover:bg-primary text-primary-foreground text-xs gap-1.5"
                 >
                   {isImporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                   Import {selected.size} {selected.size === 1 ? "entry" : "entries"}
@@ -622,7 +622,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-6 text-[10px] px-2 text-violet-600 dark:text-violet-400 hover:bg-violet-500/10 gap-1"
+                          className="h-6 text-[10px] px-2 text-primary text-primary hover:bg-primary/10 gap-1"
                           onClick={() => goToDate(date)}
                         >
                           Go to date <ChevronRight className="w-3 h-3" />
