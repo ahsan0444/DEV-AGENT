@@ -318,7 +318,11 @@ router.post("/", async (req, res) => {
   try {
     const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
     // Undo restores what was there, even a row that already overlapped a neighbour.
-    const invalid = spanError({ date, startTime, endTime }, parsed.data.restore ? [] : sameDay);
+    // An exact refill of the slot still counts, or Undo would bill it twice.
+    const others = parsed.data.restore
+      ? sameDay.filter((e: { startTime: string; endTime: string }) => e.startTime === startTime && e.endTime === endTime)
+      : sameDay;
+    const invalid = spanError({ date, startTime, endTime }, others);
     if (invalid) return res.status(400).json({ error: invalid });
 
     const [row] = await db.insert(timeEntriesTable).values({
