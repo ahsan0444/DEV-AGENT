@@ -71,7 +71,7 @@ router.get("/", async (req, res) => {
     while (cursor <= endD) {
       const ds = cursor.toISOString().slice(0, 10);
       byDay.push({ date: ds, hours: parseFloat((dayMap.get(ds) ?? 0).toFixed(2)) });
-      cursor.setDate(cursor.getDate() + 1);
+      cursor.setUTCDate(cursor.getUTCDate() + 1); // UTC, or a clock change repeats a day
     }
 
     // ── Busiest hours heatmap (0–23) ─────────────────────────────────────────

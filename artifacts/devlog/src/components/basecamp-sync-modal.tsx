@@ -355,6 +355,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
             toast({ title: `${result.created} ${result.created === 1 ? "entry" : "entries"} pulled from Basecamp` });
           }
           queryClient.invalidateQueries({ queryKey: ["/api/entries"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
           refetch();
         },
         onError: (err: unknown) => {

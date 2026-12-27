@@ -77,6 +77,7 @@ export function DraftDayModal({ isOpen, onClose, date }: { isOpen: boolean; onCl
       entries: rows.map(({ startTime, endTime, ticketId, description }) => ({ date, startTime, endTime, ticketId, description })),
     });
     queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
+    queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
     const problems = [...result.errors, ...result.skipped.map(s => `${s}: already saved`)];
     toast({ title: `Saved ${result.created} ${result.created === 1 ? "entry" : "entries"}` });
     // Keep what was not saved, with the user's edits, so it can be fixed.

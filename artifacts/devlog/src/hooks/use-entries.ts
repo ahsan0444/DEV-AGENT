@@ -43,6 +43,7 @@ export function useEntriesHooks(date: string) {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
+        queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
         toast({ title: "Entry added", description: "Time entry logged successfully." });
       },
       onError: (err: any) => {
@@ -56,6 +57,7 @@ export function useEntriesHooks(date: string) {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
+        queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
         toast({ title: "Entry updated", description: "Changes saved." });
       },
       onError: (err: any) => {
@@ -70,6 +72,7 @@ export function useEntriesHooks(date: string) {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
+        queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
       },
       onError: (err: any) => {
         toast({ title: "Error", description: err.message || "Failed to delete entry", variant: "destructive" });

@@ -13,12 +13,14 @@
  *   - Press [N] anywhere on the page → open a new entry modal
  *   - "Continue" button on last entry → chains start time from last entry's end
  *   - Drag entries to reorder them (local display only, not persisted)
+ *   - Month strip → hours per day against the target; click a day to open it
+ *   - Day ribbon → click a hatched gap to log it, or a block to edit it
  *   - Copy icon → copies the day's log as plain text to clipboard
  */
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Link } from "wouter";
-import { format, addDays, subDays, isToday as dateFnsIsToday } from "date-fns";
+import { format, addDays, subDays, parseISO, isToday as dateFnsIsToday } from "date-fns";
 import { useDebounceValue } from "usehooks-ts";
 import { Layout, isTypingTarget } from "@/components/layout";
 import { EntryModal } from "@/components/entry-modal";
@@ -40,6 +42,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { BulkImportModal } from "@/components/bulk-import-modal";
 import { DraftDayModal } from "@/components/draft-day-modal";
+import { DayRibbon, MonthStrip } from "@/components/day-glance";
+import { ticketColors, unloggedSlots, type Slot } from "@/lib/day-view";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -170,7 +174,6 @@ function ticketColorIndex(ticketId: string): number {
   for (let i = 0; i < prefix.length; i++) hash = (hash + prefix.charCodeAt(i)) % TICKET_BADGE_PALETTE.length;
   return hash;
 }
-const ticketBadgeStyle = (ticketId: string) => TICKET_BADGE_PALETTE[ticketColorIndex(ticketId)];
 const ticketIconColor = (ticketId: string) => TICKET_ICON_COLORS[ticketColorIndex(ticketId)];
 
 // ─────────────────────────────────────────────────────────
@@ -185,9 +188,11 @@ interface SortableEntryCardProps {
   /** Called with end time of this entry — used by "Continue" button on last card */
   onContinue: (endTime: string) => void;
   isLast: boolean;
+  /** Palette index shared with the entry's block in the day ribbon */
+  color: number;
 }
 
-function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast }: SortableEntryCardProps) {
+function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: SortableEntryCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id.toString(),
   });
@@ -228,7 +233,7 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast }: Sort
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <Badge variant="outline" className={`font-mono text-[11px] shrink-0 ${ticketBadgeStyle(entry.ticketId)}`}>
+            <Badge variant="outline" className={`font-mono text-[11px] shrink-0 ${TICKET_BADGE_PALETTE[color]}`}>
               {entry.ticketId}
             </Badge>
           </div>
@@ -484,31 +489,27 @@ export default function DailyLog() {
   // Entries interleaved with detected gaps (>=10 min) between them, starting
   // from the configured workday start — previously a gap was only ever
   // surfaced by the end-of-day validator, after it was expensive to fix.
-  type TimelineRow =
-    | { type: "entry"; entry: TimeEntry }
-    | { type: "gap"; startTime: string; endTime: string; minutes: number };
-  const timeToMinutes = (t: string) => {
-    const [h, m] = t.split(":").map(Number);
-    return h * 60 + m;
-  };
-  const minutesToTime = (mins: number) => {
-    const h = Math.floor(mins / 60) % 24;
-    const m = mins % 60;
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-  };
+  // The ribbon shows the same gaps, plus any time left after the last entry.
+  const todayStr = format(currentMinute, "yyyy-MM-dd");
+  const nowMinutes = currentMinute.getHours() * 60 + currentMinute.getMinutes();
+  const slots = useMemo(
+    () => unloggedSlots(localEntries, { date: dateStr, today: todayStr, nowMinutes, workdayStart, targetHours }),
+    [localEntries, dateStr, todayStr, nowMinutes, workdayStart, targetHours],
+  );
+  const colors = useMemo(() => ticketColors(localEntries.map(e => e.ticketId), TICKET_BADGE_PALETTE.length), [localEntries]);
+
+  type TimelineRow = { type: "entry"; entry: TimeEntry } | ({ type: "gap" } & Slot);
   const timelineRows: TimelineRow[] = useMemo(() => {
     const rows: TimelineRow[] = [];
-    let cursor = timeToMinutes(workdayStart);
+    const pending = [...slots];
     for (const entry of localEntries) {
-      const startMin = timeToMinutes(entry.startTime);
-      if (startMin - cursor >= 10) {
-        rows.push({ type: "gap", startTime: minutesToTime(cursor), endTime: entry.startTime, minutes: startMin - cursor });
+      while (pending.length && pending[0].endTime <= entry.startTime) {
+        rows.push({ type: "gap", ...pending.shift()! });
       }
       rows.push({ type: "entry", entry });
-      cursor = Math.max(cursor, timeToMinutes(entry.endTime));
     }
     return rows;
-  }, [localEntries, workdayStart]);
+  }, [localEntries, slots]);
 
   /** Hours per unique ticket — shown in header summary */
   const hoursPerTicket = useMemo(() => localEntries.reduce<Record<string, number>>((acc, e) => {
@@ -652,7 +653,7 @@ export default function DailyLog() {
           <header className="relative shrink-0 border-b border-border bg-background/80 backdrop-blur-md">
 
             {/* ── Top utility bar — slim, matches the Stitch app bar ── */}
-            <div className="h-12 pl-12 pr-3 md:pl-4 flex items-center gap-2 min-w-0 border-b border-border/60">
+            <div className="h-12 pl-12 pr-3 lg:pl-4 flex items-center gap-2 min-w-0 border-b border-border/60">
               <div className="hidden md:flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
                 {/* Live clock */}
                 <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/30 border border-border shrink-0">
@@ -898,6 +899,28 @@ export default function DailyLog() {
           <ScrollArea className="flex-1">
             <div className="p-4 md:p-6 max-w-3xl mx-auto space-y-3">
 
+              <div className="space-y-4 pb-3">
+                <MonthStrip
+                  date={dateStr}
+                  today={todayStr}
+                  targetHours={targetHours}
+                  onSelect={d => setCurrentDate(parseISO(d))}
+                />
+                {/* Hidden on error: a failed fetch must never look like an empty day */}
+                {!entriesError && (
+                  <DayRibbon
+                    entries={entriesLoading ? [] : localEntries}
+                    slots={entriesLoading ? [] : slots}
+                    colors={colors}
+                    workdayStart={workdayStart}
+                    targetHours={targetHours}
+                    nowMinutes={dateStr === todayStr ? nowMinutes : null}
+                    onEdit={openEditEntry}
+                    onLog={slot => openNewEntry("", "", slot.startTime, slot.endTime)}
+                  />
+                )}
+              </div>
+
               {/* Section header */}
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-base font-bold text-foreground tracking-tight">
@@ -993,6 +1016,7 @@ export default function DailyLog() {
                               onDelete={(id) => setPendingDelete(localEntries.find(e => e.id === id) ?? null)}
                               onContinue={(endTime) => openNewEntry("", "", endTime)}
                               isLast={entryIdx === localEntries.length - 1}
+                              color={colors[row.entry.ticketId] ?? 0}
                             />
                           );
                         });

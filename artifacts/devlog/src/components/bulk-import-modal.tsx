@@ -214,6 +214,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
           setExpandedResult(null);
           setPhase("done");
           queryClient.invalidateQueries({ queryKey: ["/api/entries"] });
+          queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
         },
         onError: () => toast({ title: "Import failed", variant: "destructive" }),
       }
