@@ -40,7 +40,7 @@ function SummaryCard({ label, value, sub, icon }: { label: string; value: string
         <span className="text-muted-foreground/50 shrink-0">{icon}</span>
       </div>
       <div>
-        <span className="text-[28px] font-semibold text-foreground font-mono tabular-nums leading-none">{value}</span>
+        <span title={String(value)} className="block truncate text-[22px] font-semibold text-foreground font-mono tabular-nums leading-8">{value}</span>
         {sub && <p className="mt-2 text-xs text-muted-foreground/70">{sub}</p>}
       </div>
     </div>

@@ -11,6 +11,7 @@ import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { useGetAnalytics } from "@workspace/api-client-react/src/generated/api";
 import type { TimeEntry } from "@workspace/api-client-react/src/generated/api.schemas";
 import { cn } from "@/lib/utils";
+import { TICKET_COLORS } from "@/lib/ticket-colors";
 import {
   LUNCH, formatMinutes, monthDays, nextMissed, place, ribbonWindow, toHHMM, toMinutes,
   type DayStatus, type Slot,
@@ -124,13 +125,13 @@ export function MonthStrip({ date, today, targetHours, onSelect }: MonthStripPro
             >
               <span
                 className={cn(
-                  "relative w-full max-w-4 h-6 rounded-sm overflow-hidden border border-transparent",
-                  missedDay ? "border-dashed border-amber-600/70 dark:border-amber-400/60"
+                  "relative w-full max-w-5 h-9 rounded overflow-hidden border border-transparent",
+                  missedDay ? "border-2 border-dashed border-amber-600 dark:border-t2"
                     : day.status === "off" || day.status === "future" ? "bg-muted/40" : "bg-muted",
                 )}
               >
                 <span
-                  className={cn("absolute inset-x-0 bottom-0", day.status === "full" ? "bg-emerald-500/80" : "bg-primary/60")}
+                  className={cn("absolute inset-x-0 bottom-0", day.status === "full" ? "bg-emerald-500 dark:bg-t3" : "bg-primary")}
                   style={{ height: `${day.fill * 100}%` }}
                 />
               </span>
@@ -155,16 +156,6 @@ export function MonthStrip({ date, today, targetHours, onSelect }: MonthStripPro
 
 // ─── Day ribbon ─────────────────────────────────────────────────────────────
 
-/** Same hue order as TICKET_BADGE_PALETTE in daily-log.tsx, so a block matches its card's badge. */
-const BLOCK_PALETTE = [
-  "bg-purple-500/20 hover:bg-purple-500/35 border-purple-500/50 text-purple-800 dark:text-purple-200",
-  "bg-blue-500/20 hover:bg-blue-500/35 border-blue-500/50 text-blue-800 dark:text-blue-200",
-  "bg-amber-500/20 hover:bg-amber-500/35 border-amber-500/50 text-amber-800 dark:text-amber-200",
-  "bg-emerald-500/20 hover:bg-emerald-500/35 border-emerald-500/50 text-emerald-800 dark:text-emerald-200",
-  "bg-pink-500/20 hover:bg-pink-500/35 border-pink-500/50 text-pink-800 dark:text-pink-200",
-  "bg-cyan-500/20 hover:bg-cyan-500/35 border-cyan-500/50 text-cyan-800 dark:text-cyan-200",
-];
-
 interface DayRibbonProps {
   entries: TimeEntry[];
   slots: Slot[];
@@ -184,6 +175,7 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
     return { left: `${left}%`, width: `calc(${width}% - 2px)` };
   };
   const unlogged = slots.reduce((sum, s) => sum + s.minutes, 0);
+  const logged = entries.reduce((sum, e) => sum + toMinutes(e.endTime) - toMinutes(e.startTime), 0);
   const hours = Array.from({ length: (win.end - win.start) / 60 + 1 }, (_, i) => win.start + i * 60);
   const labelEvery = hours.length > 13 ? 2 : 1;
 
@@ -195,16 +187,17 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
 
   return (
     <section aria-label="Day timeline">
-      <div className="flex items-center justify-between h-5 mb-1.5 text-xs">
-        <span className="font-medium text-foreground">Day</span>
+      <div className="flex items-baseline gap-2 mb-2">
+        <span className={cn("text-5xl font-extrabold leading-none tracking-tight tabular-nums", logged >= targetHours * 60 ? "text-emerald-600 dark:text-t3" : "text-foreground")}>
+          {formatMinutes(logged)}
+        </span>
+        <span className="text-sm text-muted-foreground">of {targetHours}h logged</span>
         {unlogged > 0 && (
-          <span className="text-[11px] text-muted-foreground">
-            <span className="font-mono tabular-nums">{formatMinutes(unlogged)}</span> unlogged
-          </span>
+          <span className="ml-auto text-sm font-semibold text-amber-700 dark:text-t2">{formatMinutes(unlogged)} unlogged</span>
         )}
       </div>
 
-      <div className="relative h-11 rounded-md bg-muted/40">
+      <div className="relative h-20 rounded-xl border border-border bg-input">
         {hours.slice(1, -1).map(h => (
           <span key={h} aria-hidden className="absolute inset-y-0 w-px bg-border/60" style={{ left: `${place(win.start, h, win).width}%` }} />
         ))}
@@ -250,8 +243,9 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
               onClick={() => onEdit(entry)}
               style={at(toMinutes(entry.startTime), toMinutes(entry.endTime))}
               className={cn(
-                "@container absolute inset-y-1 rounded border focus-visible:z-10 transition-colors",
-                BLOCK_PALETTE[colors[entry.ticketId] ?? 0],
+                "@container absolute inset-y-1 rounded-md border focus-visible:z-10 transition",
+                "text-ink font-bold hover:brightness-110",
+                TICKET_COLORS[colors[entry.ticketId] ?? 0].fill,
                 FOCUS,
               )}
             >
@@ -272,7 +266,7 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
         )}
       </div>
 
-      <div aria-hidden className="relative h-4 mt-1 font-mono text-[9px] text-muted-foreground tabular-nums">
+      <div aria-hidden className="relative h-4 mt-1 font-mono text-[11px] text-muted-foreground tabular-nums">
         {hours.map((h, i) => (i % labelEvery === 0 || i === hours.length - 1) && !(labelEvery === 2 && i === hours.length - 2) && (
           <span
             key={h}

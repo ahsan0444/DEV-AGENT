@@ -43,6 +43,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { BulkImportModal } from "@/components/bulk-import-modal";
 import { DraftDayModal } from "@/components/draft-day-modal";
 import { DayRibbon, MonthStrip } from "@/components/day-glance";
+import { TICKET_COLORS } from "@/lib/ticket-colors";
 import { ticketColors, unloggedSlots, type Slot } from "@/lib/day-view";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -151,30 +152,13 @@ function MoveTicketMenu({ ticketId }: { ticketId: string }) {
 // project reads as the same color every time without a lookup table to maintain.
 // ─────────────────────────────────────────────────────────
 
-const TICKET_BADGE_PALETTE = [
-  "bg-purple-500/10 text-purple-600 dark:text-purple-300 border-purple-500/25",
-  "bg-blue-500/10 text-blue-600 dark:text-blue-300 border-blue-500/25",
-  "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/25",
-  "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 border-emerald-500/25",
-  "bg-pink-500/10 text-pink-600 dark:text-pink-300 border-pink-500/25",
-  "bg-cyan-500/10 text-cyan-600 dark:text-cyan-300 border-cyan-500/25",
-];
-const TICKET_ICON_COLORS = [
-  "text-purple-500 dark:text-purple-400",
-  "text-blue-500 dark:text-blue-400",
-  "text-amber-500 dark:text-amber-400",
-  "text-emerald-500 dark:text-emerald-400",
-  "text-pink-500 dark:text-pink-400",
-  "text-cyan-500 dark:text-cyan-400",
-];
-
 function ticketColorIndex(ticketId: string): number {
   const prefix = ticketId.split("-")[0] || ticketId;
   let hash = 0;
-  for (let i = 0; i < prefix.length; i++) hash = (hash + prefix.charCodeAt(i)) % TICKET_BADGE_PALETTE.length;
+  for (let i = 0; i < prefix.length; i++) hash = (hash + prefix.charCodeAt(i)) % TICKET_COLORS.length;
   return hash;
 }
-const ticketIconColor = (ticketId: string) => TICKET_ICON_COLORS[ticketColorIndex(ticketId)];
+const ticketIconColor = (ticketId: string) => TICKET_COLORS[ticketColorIndex(ticketId)].icon;
 
 // ─────────────────────────────────────────────────────────
 // SortableEntryCard — a single draggable time log card, laid out on a
@@ -227,13 +211,13 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
 
       {/* Card */}
       <div
-        className={`flex-1 min-w-0 bg-card border rounded-xl p-4 transition-all duration-200 ${
-          isDragging ? "shadow-xl border-primary/60 scale-[1.01]" : "border-border hover-lift hover:border-primary/30"
+        className={`flex-1 min-w-0 bg-card border border-l-4 ${TICKET_COLORS[color].edge} rounded-xl p-4 transition-all duration-200 ${
+          isDragging ? "shadow-xl border-primary/60 scale-[1.01]" : "border-y-border border-r-border hover-lift"
         }`}
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
-            <Badge variant="outline" className={`font-mono text-[11px] shrink-0 ${TICKET_BADGE_PALETTE[color]}`}>
+            <Badge variant="outline" className={`font-mono text-[11px] shrink-0 text-ink font-bold ${TICKET_COLORS[color].fill}`}>
               {entry.ticketId}
             </Badge>
           </div>
@@ -496,7 +480,7 @@ export default function DailyLog() {
     () => unloggedSlots(localEntries, { date: dateStr, today: todayStr, nowMinutes, workdayStart, targetHours }),
     [localEntries, dateStr, todayStr, nowMinutes, workdayStart, targetHours],
   );
-  const colors = useMemo(() => ticketColors(localEntries.map(e => e.ticketId), TICKET_BADGE_PALETTE.length), [localEntries]);
+  const colors = useMemo(() => ticketColors(localEntries.map(e => e.ticketId), TICKET_COLORS.length), [localEntries]);
 
   type TimelineRow = { type: "entry"; entry: TimeEntry } | ({ type: "gap" } & Slot);
   const timelineRows: TimelineRow[] = useMemo(() => {
@@ -859,10 +843,6 @@ export default function DailyLog() {
               </div>
 
               <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-                <div className="hidden xl:flex flex-col items-end">
-                  <span className="text-muted-foreground text-[10px] uppercase tracking-wide">Total Time</span>
-                  <span className="font-mono text-sm font-bold text-primary tabular-nums">{totalHours.toFixed(2)}h</span>
-                </div>
                 <Button
                   onClick={() => openNewEntry()}
                   variant="outline"
