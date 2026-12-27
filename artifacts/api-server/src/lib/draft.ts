@@ -23,6 +23,7 @@ const IDLE = 45; // silence longer than this ends a stretch of work
 const TAIL = 15; // time credited after the last signal of a stretch
 const SNAP = 30; // stretch edges this close to an attendance edge move to it
 const SHORT = 15; // shorter entries and gaps are noise
+const NEAR = 10; // signals this close vote on which ticket had the attention
 
 // Words that look like a ticket prefix but aren't one.
 const NOT_TICKETS = new Set(["UTF", "SHA", "ISO", "RFC", "GPT", "PR", "AES", "MD", "HTTP"]);
@@ -118,8 +119,25 @@ function subtract(from: Interval[], cut: Interval): Interval[] {
 
 interface Block { start: number; end: number; ticket: string; signals: Signal[] }
 
+/**
+ * Parallel sessions make tickets alternate every few minutes. Each signal goes
+ * to whichever ticket dominates around it; a commit outweighs a prompt.
+ */
+function settle(signals: Signal[]): Signal[] {
+  const weight = (s: Signal) => (s.source === "commit" ? 3 : 1);
+  return signals.map(s => {
+    const votes = new Map<string, number>();
+    for (const o of signals) {
+      if (Math.abs(o.at - s.at) <= NEAR) votes.set(o.ticket!, (votes.get(o.ticket!) ?? 0) + weight(o));
+    }
+    const [ticket, count] = [...votes].sort((a, b) => b[1] - a[1])[0];
+    // A tie leaves the signal where it was. A moved one drops its own wording.
+    return count > votes.get(s.ticket!)! ? { ...s, ticket, summary: undefined } : s;
+  });
+}
+
 function blocksIn(free: Interval, signals: Signal[]): Block[] {
-  const ticketed = signals.filter(s => s.ticket && s.at >= free.start && s.at < free.end);
+  const ticketed = settle(signals.filter(s => s.ticket && s.at >= free.start && s.at < free.end));
   const blocks: Block[] = [];
   for (const s of ticketed) {
     const last = blocks.at(-1);

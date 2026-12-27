@@ -44,6 +44,10 @@ export const CreateEntryBody = zod.object({
   endTime: zod.string(),
   ticketId: zod.string(),
   description: zod.string(),
+  restore: zod
+    .boolean()
+    .optional()
+    .describe("Set when undoing a delete, to skip the overlap check"),
 });
 
 /**

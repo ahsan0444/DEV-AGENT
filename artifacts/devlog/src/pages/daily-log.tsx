@@ -566,6 +566,7 @@ export default function DailyLog() {
                   endTime: entry.endTime,
                   ticketId: entry.ticketId,
                   description: entry.description,
+                  restore: true,
                 }).catch(() => {
                   toast({ title: "Couldn't restore the entry", variant: "destructive" });
                 });

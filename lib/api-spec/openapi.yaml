@@ -591,6 +591,9 @@ components:
           type: string
         description:
           type: string
+        restore:
+          type: boolean
+          description: Set when undoing a delete, to skip the overlap check
       required:
         - date
         - startTime

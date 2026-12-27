@@ -1,5 +1,5 @@
 /**
- * @file server-entry.ts
+ * @file server.ts
  *
  * Bundled by build.mjs into dist/server.mjs — this is what the Tauri Rust
  * shell (src-tauri/src/main.rs) spawns via `node`, instead of pointing at

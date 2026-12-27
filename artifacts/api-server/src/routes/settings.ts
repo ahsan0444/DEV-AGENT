@@ -3,7 +3,7 @@
  *
  * REST API routes for runtime-configurable app settings.
  *
- * Settings are stored as key/value rows in the `settings` PostgreSQL table.
+ * Settings are stored as key/value rows in the `settings` the database (SQLite in the desktop app, PostgreSQL otherwise) table.
  * The following non-credential keys are supported:
  *   basecampTodoListIds  — JSON array of sprint list IDs
  *   emailRecipients      — comma-separated list of recipient emails

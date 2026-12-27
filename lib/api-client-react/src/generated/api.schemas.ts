@@ -32,6 +32,8 @@ export interface CreateTimeEntryInput {
   endTime: string;
   ticketId: string;
   description: string;
+  /** Set when undoing a delete, to skip the overlap check */
+  restore?: boolean;
 }
 
 export interface UpdateTimeEntryInput {

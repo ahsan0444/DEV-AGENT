@@ -77,3 +77,16 @@ test("prefixes never logged are not tickets", () => {
   assert.deepEqual(out.map(s => s.ticket), [null, "OMGXI-1"]);
   assert.equal(withKnownPrefixes([sig("09:00", "A-1")], [])[0].ticket, "A-1");
 });
+
+test("fast alternation goes to the dominant ticket, without borrowing its wording", () => {
+  const d = buildDraft({
+    signals: [
+      sig("09:00", "A-1", "on a"), sig("09:03", "B-2", "on b", "claude"), sig("09:06", "B-2"), sig("09:09", "A-1", "stray a", "claude"),
+      sig("09:12", "B-2"), sig("09:25", "B-2"), sig("09:45", "B-2"),
+    ],
+    attendance: [{ start: 540, end: 600 }],
+    existing: [],
+  });
+  assert.deepEqual(spans(d), ["09:00-10:00 B-2"]);
+  assert.ok(!d.entries[0].description.includes("a"));
+});

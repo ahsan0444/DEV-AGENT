@@ -306,6 +306,7 @@ router.post("/", async (req, res) => {
     endTime: z.string(),
     ticketId: z.string(),
     description: z.string(),
+    restore: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input", details: parsed.error });
@@ -316,7 +317,8 @@ router.post("/", async (req, res) => {
 
   try {
     const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
-    const invalid = spanError({ date, startTime, endTime }, sameDay);
+    // Undo restores what was there, even a row that already overlapped a neighbour.
+    const invalid = spanError({ date, startTime, endTime }, parsed.data.restore ? [] : sameDay);
     if (invalid) return res.status(400).json({ error: invalid });
 
     const [row] = await db.insert(timeEntriesTable).values({
@@ -666,42 +668,16 @@ router.get("/basecamp-compare", async (req, res) => {
       return res.status(400).json({ error: "Basecamp credentials not configured" });
     }
 
-    // Fetch all active projects, then gather time entries per project for the date range.
-    // Basecamp Classic does not reliably expose a global /time_entries.xml or
-    // /people/{id}/time_entries.xml endpoint; per-project is the safest approach.
-    const fromParam = fromDate.replace(/-/g, "");
-    const toParam = toDate.replace(/-/g, "");
+    // The report is the only endpoint that filters by date: the per-project one
+    // ignores from/to and returns just the newest 50 entries of everyone.
     const auth = { username: token, password: "X" };
-
-    const projectsRes = await axios.get(
-      "https://jintech.basecamphq.com/projects.xml",
-      { auth, responseType: "text" }
-    );
-    const projectIds: string[] = [];
-    for (const m of projectsRes.data.matchAll(/<id[^>]*>(\d+)<\/id>/g)) {
-      projectIds.push(m[1]);
-    }
-
-    // Fetch time entries for each project in parallel (max 5 at a time)
-    const allXml: string[] = [];
-    const chunkSize = 5;
-    for (let i = 0; i < projectIds.length; i += chunkSize) {
-      const chunk = projectIds.slice(i, i + chunkSize);
-      const results = await Promise.allSettled(
-        chunk.map(pid =>
-          axios.get(
-            `https://jintech.basecamphq.com/projects/${pid}/time_entries.xml?from=${fromParam}&to=${toParam}`,
-            { auth, responseType: "text" }
-          )
-        )
-      );
-      for (const r of results) {
-        if (r.status === "fulfilled") allXml.push(r.value.data);
-      }
-    }
-
-    // Parse all XML responses and filter by userId
-    const bcEntries = allXml.flatMap(xml => parseBasecampTimeEntriesXml(xml, userId));
+    const report = await axios.get("https://jintech.basecamphq.com/time_entries/report.xml", {
+      auth,
+      responseType: "text",
+      params: { from: fromDate.replace(/-/g, ""), to: toDate.replace(/-/g, ""), subject_id: userId },
+    });
+    const bcEntries = parseBasecampTimeEntriesXml(report.data, userId)
+      .filter(e => e.date >= fromDate && e.date <= toDate);
     // Deduplicate by entry id (a single entry can't appear in two projects, but just in case)
     const seen = new Set<string>();
     const uniqueBcEntries = bcEntries.filter(e => seen.has(e.id) ? false : (seen.add(e.id), true));
