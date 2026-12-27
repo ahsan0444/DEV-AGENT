@@ -204,27 +204,6 @@ export const BulkImportEntriesResponse = zod.object({
 });
 
 /**
- * @summary Draft time entries for a date from that day's local git commits
- */
-export const ReconstructDayBody = zod.object({
-  date: zod.string(),
-});
-
-export const ReconstructDayResponse = zod.object({
-  entries: zod.array(
-    zod.object({
-      date: zod.string(),
-      startTime: zod.string(),
-      endTime: zod.string(),
-      ticketId: zod.string(),
-      description: zod.string(),
-      durationHours: zod.number(),
-    }),
-  ),
-  count: zod.number(),
-});
-
-/**
  * @summary Compare local entries vs Basecamp time entries for a date range
  */
 export const BasecampCompareQueryParams = zod.object({
@@ -303,6 +282,10 @@ export const SubmitDayBody = zod.object({
     .string()
     .optional()
     .describe("Pre-edited email subject from the preview modal"),
+  resendEmail: zod
+    .boolean()
+    .optional()
+    .describe("Send even though this day's email already went out"),
 });
 
 export const SubmitDayResponse = zod.object({
@@ -465,7 +448,7 @@ export const GetSettingsResponse = zod.object({
     .string()
     .optional()
     .describe(
-      'Local folder scanned for git repos, used by \"Reconstruct Day\"',
+      'Local folder scanned for git repos, used by \"Draft My Day\" (comma-separated for several)',
     ),
 });
 
@@ -513,7 +496,7 @@ export const UpdateSettingsResponse = zod.object({
     .string()
     .optional()
     .describe(
-      'Local folder scanned for git repos, used by \"Reconstruct Day\"',
+      'Local folder scanned for git repos, used by \"Draft My Day\" (comma-separated for several)',
     ),
 });
 

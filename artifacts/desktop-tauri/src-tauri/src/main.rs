@@ -1,9 +1,6 @@
-// Local proof-of-concept: same architecture as artifacts/desktop's Electron
-// shell (spawn the existing Express API server in-process-adjacent, point a
-// native window at it), but using Tauri's OS-webview instead of a bundled
-// Chromium. Dev-mode only for now — paths below are relative to this crate,
-// not yet resolved against packaged resources (see artifacts/desktop-tauri
-// notes once this is validated).
+// Spawns the Express API server on loopback and points a native window at it.
+// A release build runs entirely from files staged into the .app (see
+// ../stage.mjs); a debug build (`tauri dev`) runs from this checkout.
 
 use rand::RngCore;
 use std::net::TcpStream;
@@ -14,21 +11,9 @@ use tauri::Manager;
 
 const PORT: u16 = 51737;
 
-/// GUI launches (Dock/Finder) get launchd's bare PATH — no homebrew, no nvm,
-/// no whatever-else a given machine's node lives under (verified live: this
-/// machine's node is at ~/.hermes/node/bin, not /opt/homebrew/bin). Terminal
-/// launches inherit the shell's PATH and don't hit this at all.
-///
-/// Tried spawning through the user's shell (`-i -l -c`) to re-source
-/// .zshrc/.zprofile the way a real Terminal session would — verified live
-/// that this is NOT reliable when truly detached from any TTY (a Dock/
-/// `open` launch, as opposed to a Bash-tool-spawned process, has even less
-/// terminal context): the interactive shell sometimes never completes at
-/// all, silently hanging setup() with no visible error in a GUI app.
-///
-/// Simpler and actually reliable: check a short list of real install
-/// locations directly (no subprocess, no shell semantics to fight), falling
-/// back to a bare PATH lookup for Terminal-launched dev runs.
+/// Where `tauri dev` finds node. GUI launches get launchd's bare PATH, and
+/// spawning through the user's shell can hang without a TTY, so look in the
+/// usual install locations instead.
 fn resolve_node_path() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let candidates = [
@@ -42,17 +27,33 @@ fn resolve_node_path() -> String {
         .unwrap_or_else(|| "node".to_string())
 }
 
-fn spawn_backend(node_path: &str, server_entry: &str, port: u16, env_vars: &[(&str, &str)]) -> Child {
+/// Server output goes here; the previous run's log is kept as `.old`.
+fn open_log(data_dir: &std::path::Path) -> Option<std::fs::File> {
+    let log = data_dir.join("server.log");
+    std::fs::rename(&log, data_dir.join("server.log.old")).ok();
+    std::fs::File::create(log).ok()
+}
+
+fn spawn_backend(
+    node_path: &str,
+    server_entry: &str,
+    port: u16,
+    env_vars: &[(&str, &str)],
+    log: Option<std::fs::File>,
+) -> Child {
     let mut cmd = Command::new(node_path);
     cmd.arg(server_entry);
     cmd.env("PORT", port.to_string());
+    // The server must stay on loopback whatever the parent's environment says.
+    cmd.env_remove("HOST");
     for (k, v) in env_vars {
         cmd.env(k, v);
     }
-    cmd.stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("failed to start backend server")
+    match log.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
+        Some((out, err)) => cmd.stdout(Stdio::from(out)).stderr(Stdio::from(err)),
+        None => cmd.stdout(Stdio::inherit()).stderr(Stdio::inherit()),
+    };
+    cmd.spawn().expect("failed to start backend server")
 }
 
 /// Plain-file key storage — NOT the OS keychain. Verified live: the `keyring`
@@ -66,20 +67,39 @@ fn spawn_backend(node_path: &str, server_entry: &str, port: u16, env_vars: &[(&s
 /// unsigned binary's ACL grant is apparently not stable across process
 /// launches even when the binary itself hasn't changed.
 fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
     let key_path = data_dir.join("encryption-key.txt");
 
-    if let Ok(key) = std::fs::read_to_string(&key_path) {
-        let key = key.trim().to_string();
-        if key.len() == 64 {
-            return key;
+    // Only a missing file may produce a new key. Replacing an unreadable or
+    // damaged one would orphan every stored credential, so stop instead.
+    match std::fs::read_to_string(&key_path) {
+        Ok(key) => {
+            let key = key.trim().to_string();
+            assert!(
+                key.len() == 64,
+                "{} is damaged; restore it, or delete it and re-enter your credentials",
+                key_path.display()
+            );
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).ok();
+            key
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut bytes = [0u8; 32];
+            rand::thread_rng().fill_bytes(&mut bytes);
+            let key = hex::encode(bytes);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&key_path)
+                .and_then(|mut f| f.write_all(key.as_bytes()))
+                .expect("failed to write encryption key file");
+            key
+        }
+        Err(e) => panic!("cannot read {}: {e}", key_path.display()),
     }
-
-    let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    let key = hex::encode(bytes);
-    std::fs::write(&key_path, &key).expect("failed to write encryption key file");
-    key
 }
 
 fn wait_for_server(port: u16) {
@@ -101,17 +121,24 @@ fn main() {
                 .expect("could not resolve app data dir");
             std::fs::create_dir_all(&data_dir).ok();
 
-            let manifest_dir = env!("CARGO_MANIFEST_DIR");
-            // dist/server.mjs (built by ../build.mjs from src/server-entry.ts) — NOT
-            // api-server's own dist/index.mjs, which is the dev-CLI entry that loads
-            // .env and always binds .env's PORT, ignoring what we set below.
-            let server_entry = format!("{manifest_dir}/../dist/server.mjs");
-            let migrations_path = format!("{manifest_dir}/../../../lib/db/migrations-sqlite");
-            let static_dir = format!("{manifest_dir}/../../devlog/dist/public");
+            // server.mjs is built by ../build.mjs from src/server.ts, NOT
+            // api-server's own dist/index.mjs, which loads .env and binds its PORT.
+            let (node_path, server_entry, migrations_path, static_dir) = if cfg!(debug_assertions) {
+                let manifest_dir = env!("CARGO_MANIFEST_DIR");
+                (
+                    resolve_node_path(),
+                    format!("{manifest_dir}/../dist/server.mjs"),
+                    format!("{manifest_dir}/../../../lib/db/migrations-sqlite"),
+                    format!("{manifest_dir}/../../devlog/dist/public"),
+                )
+            } else {
+                let dir = app.path().resource_dir().expect("could not resolve resource dir");
+                let at = |p: &str| dir.join(p).to_string_lossy().to_string();
+                (at("node"), at("server/server.mjs"), at("migrations"), at("public"))
+            };
             let sqlite_path = data_dir.join("devagent.sqlite3");
             let encryption_key = load_or_create_encryption_key(&data_dir);
 
-            let node_path = resolve_node_path();
             let sqlite_path_str = sqlite_path.to_string_lossy().to_string();
             let child = spawn_backend(
                 &node_path,
@@ -123,7 +150,10 @@ fn main() {
                     ("SQLITE_MIGRATIONS_PATH", &migrations_path),
                     ("SERVE_STATIC_DIR", &static_dir),
                     ("ENCRYPTION_KEY", &encryption_key),
+                    // Plain JSON logs: no pretty-printer worker to bundle.
+                    ("NODE_ENV", "production"),
                 ],
+                open_log(&data_dir),
             );
 
             app.manage(Mutex::new(Some(child)));

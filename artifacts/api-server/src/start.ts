@@ -12,16 +12,17 @@
  */
 import app from "./app";
 import { logger } from "./lib/logger";
+import { HOST } from "./lib/security";
 
 export function startServer(port: number): Promise<void> {
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
+    app.listen(port, HOST, (err?: Error) => {
+      if (err) {
+        logger.error({ err }, "Error listening on port");
+        return reject(err);
+      }
       logger.info({ port }, "Server listening");
       resolve();
-    });
-    server.on("error", (err) => {
-      logger.error({ err }, "Error listening on port");
-      reject(err);
     });
   });
 }

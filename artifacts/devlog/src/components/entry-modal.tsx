@@ -31,6 +31,7 @@ interface EntryModalProps {
   prefilledTicket?: string;
   prefilledDesc?: string;
   continuedFromTime?: string;
+  prefilledEnd?: string;
   onSave: (data: CreateTimeEntryInput | UpdateTimeEntryInput) => void;
   isSaving: boolean;
   /** Set when the last save attempt failed — shown inline, form stays as typed. */
@@ -54,6 +55,7 @@ export function EntryModal({
   prefilledTicket,
   prefilledDesc,
   continuedFromTime,
+  prefilledEnd,
   onSave,
   isSaving,
   error,
@@ -142,11 +144,11 @@ export function EntryModal({
         st = now.toTimeString().slice(0, 5);
       }
       setStartTime(st);
-      setEndTime(addMinutes(st, 60));
+      setEndTime(prefilledEnd ?? addMinutes(st, 60));
       setTicketId(prefilledTicket || "");
       setDescription(prefilledDesc || "");
     }
-  }, [isOpen, initialData, prefilledTicket, prefilledDesc, continuedFromTime]);
+  }, [isOpen, initialData, prefilledTicket, prefilledDesc, continuedFromTime, prefilledEnd]);
 
   const applyQuickDuration = (minutes: number) => setEndTime(addMinutes(startTime, minutes));
 
@@ -212,7 +214,7 @@ export function EntryModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl p-0 gap-0 bg-card border-border text-foreground overflow-hidden flex flex-col max-h-[90vh]">
+      <DialogContent onInteractOutside={e => e.preventDefault()} className="sm:max-w-2xl p-0 gap-0 bg-card border-border text-foreground overflow-hidden flex flex-col max-h-[90vh]">
         <DialogHeader className="px-6 py-4 border-b border-border space-y-0.5">
           <DialogTitle className="text-lg font-bold tracking-tight">
             {initialData ? "Edit Time Entry" : continuedFromTime ? "Continue from Last" : "Log Work"}

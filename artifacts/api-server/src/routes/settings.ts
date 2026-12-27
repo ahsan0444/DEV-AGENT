@@ -441,6 +441,13 @@ router.post("/test/:service", async (req, res) => {
       }
       overrides = parsed.data as Record<string, string>;
     }
+    // Never send a saved secret to a server address that came with the request.
+    if (
+      serviceId === "jira" && overrides?.baseUrl && !(overrides.apiToken && overrides.userEmail) &&
+      overrides.baseUrl !== (await getCredential("jira.baseUrl", "JIRA_BASE_URL"))
+    ) {
+      return res.json({ success: false, message: "Enter the email and API token to test a new base URL" });
+    }
     const result = await probeMap[serviceId](overrides);
     res.json(result);
   } catch (err: any) {

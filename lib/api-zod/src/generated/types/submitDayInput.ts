@@ -15,4 +15,6 @@ export interface SubmitDayInput {
   emailBody?: string;
   /** Pre-edited email subject from the preview modal */
   emailSubject?: string;
+  /** Send even though this day's email already went out */
+  resendEmail?: boolean;
 }

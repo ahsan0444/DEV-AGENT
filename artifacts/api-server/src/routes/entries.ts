@@ -17,10 +17,10 @@
  *   POST   /api/entries/submit-day              — end-of-day: email + Basecamp sync
  *   POST   /api/entries/bulk-parse              — parse free-form log text (dry-run)
  *   POST   /api/entries/bulk-import             — parse/save entries (text or pre-parsed)
- *   POST   /api/entries/reconstruct-day         — draft entries from that day's git commits
+ *   POST   /api/entries/draft-day               — draft a day from git, Claude Code and attendance
  */
 
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { db, timeEntriesTable, settingsTable } from "@workspace/db";
 import { eq, gte, lte, and, inArray, desc } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -29,9 +29,11 @@ import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { getCredential } from "../lib/credentials.js";
+import { spanError } from "../lib/time.js";
+import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
+import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
+import { claudeSignals, findGitRepos, gitSignals } from "../lib/evidence.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -264,6 +266,8 @@ function setCachedSprintList(listId: string, data: CachedSprintList): void {
 // CRUD Routes
 // ─────────────────────────────────────────────────────────
 
+const UNCONFIRMED = "Basecamp has not confirmed this entry. Dispatch the day again (or run Basecamp Sync) first.";
+
 // GET /api/entries?date=YYYY-MM-DD
 router.get("/", async (req, res) => {
   try {
@@ -311,6 +315,10 @@ router.post("/", async (req, res) => {
   const durationHours = calcDuration(startTime, endTime);
 
   try {
+    const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+    const invalid = spanError({ date, startTime, endTime }, sameDay);
+    if (invalid) return res.status(400).json({ error: invalid });
+
     const [row] = await db.insert(timeEntriesTable).values({
       date, startTime, endTime, ticketId, description, durationHours
     }).returning();
@@ -350,6 +358,21 @@ router.put("/:id", async (req, res) => {
     const start = (parsed.data.startTime || existing[0].startTime) as string;
     const end = (parsed.data.endTime || existing[0].endTime) as string;
     updates.durationHours = calcDuration(start, end);
+
+    // While a dispatch is unconfirmed, a change here would stop the next one
+    // recognising its own entry in Basecamp and log the hours twice.
+    const changes = (["date", "startTime", "endTime", "description"] as const)
+      .some(k => parsed.data[k] !== undefined && parsed.data[k] !== existing[0][k]);
+    if (changes && await getSetting(`bcPending:${id}`)) return res.status(409).json({ error: UNCONFIRMED });
+
+    // Only when the time actually moves, so an old overlapping row can still have
+    // its text corrected. Runs before the Basecamp delete below.
+    const date = parsed.data.date || existing[0].date;
+    if (date !== existing[0].date || start !== existing[0].startTime || end !== existing[0].endTime) {
+      const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+      const invalid = spanError({ date, startTime: start, endTime: end }, sameDay.filter((r: { id: number }) => r.id !== id));
+      if (invalid) return res.status(400).json({ error: invalid });
+    }
 
     // If this entry was previously synced to Basecamp:
     //   1. Delete the old Basecamp time entry (prevent duplicate on re-dispatch)
@@ -414,6 +437,7 @@ router.delete("/:id", async (req, res) => {
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
     const entry = existing[0];
+    if (await getSetting(`bcPending:${id}`)) return res.status(409).json({ error: UNCONFIRMED });
 
     // If synced and we have the Basecamp time entry ID, delete it from Basecamp
     if (entry.basecampSynced && entry.basecampTimeEntryId) {
@@ -487,194 +511,53 @@ router.post("/bulk-parse", async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────
-// POST /api/entries/reconstruct-day
+// POST /api/entries/draft-day
 //
-// Drafts time entries for a date from that day's git commits (the user's
-// own, across every repo under the configured git-repos folder) — same
-// preview-before-save shape as bulk-parse, so the frontend reuses the Bulk
-// Import review UI as-is. No AI, no external API is required for the core
-// signal; Groq only polishes the wording of each drafted description
-// (falls back to the raw commit subject if Groq isn't configured/fails).
+// Drafts a day from git, Claude Code sessions and pasted attendance.
+// Saves nothing: the client reviews, then saves through bulk-import.
 // ─────────────────────────────────────────────────────────
-
-interface RawCommit { hash: string; timestamp: number; subject: string; repo: string }
-
-const RECONSTRUCT_GAP_MS = 45 * 60 * 1000;   // new block if idle > 45min
-const RECONSTRUCT_BUFFER_MS = 15 * 60 * 1000; // minutes appended after last commit in a block
-const RECONSTRUCT_MIN_BLOCK_MS = 15 * 60 * 1000;
-const RECONSTRUCT_MAX_DEPTH = 3;
-
-/** Finds every git repo under `root`, skipping node_modules/dotfiles, without descending past a repo's own root. */
-async function findGitRepos(root: string, depth = 0): Promise<string[]> {
-  if (depth > RECONSTRUCT_MAX_DEPTH) return [];
-  let entries;
-  try {
-    entries = await fs.readdir(root, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  if (entries.some(e => e.isDirectory() && e.name === ".git")) return [root];
-
-  const subRepos = await Promise.all(
-    entries
-      .filter(e => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith("."))
-      .map(e => findGitRepos(path.join(root, e.name), depth + 1))
-  );
-  return subRepos.flat();
-}
-
-async function getGitAuthorEmail(): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync("git", ["config", "--get", "user.email"]);
-    return stdout.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-async function getCommitsForDay(repoPath: string, authorEmail: string, date: string): Promise<RawCommit[]> {
-  try {
-    const { stdout } = await execFileAsync("git", [
-      "log", "--all",
-      `--author=${authorEmail}`,
-      `--since=${date} 00:00:00`,
-      `--until=${date} 23:59:59`,
-      "--pretty=format:%H|%at|%s",
-    ], { cwd: repoPath, maxBuffer: 10 * 1024 * 1024 });
-    if (!stdout.trim()) return [];
-    return stdout.trim().split("\n").map(line => {
-      const [hash, ts, ...rest] = line.split("|");
-      return { hash, timestamp: Number(ts) * 1000, subject: rest.join("|"), repo: path.basename(repoPath) };
-    });
-  } catch {
-    return [];
-  }
-}
-
-function extractTicketFromSubject(subject: string): string {
-  const m = subject.match(/\b([A-Z]+-\d+)\b/);
-  return m ? m[1] : "UNSPECIFIED";
-}
-
-/** Groups commits into work sessions: same detected ticket + no gap over 45min. */
-function groupCommits(commits: RawCommit[]): RawCommit[][] {
-  const sorted = [...commits].sort((a, b) => a.timestamp - b.timestamp);
-  const groups: RawCommit[][] = [];
-  for (const c of sorted) {
-    const last = groups.at(-1);
-    const lastCommit = last?.at(-1);
-    const sameTicket = lastCommit && extractTicketFromSubject(lastCommit.subject) === extractTicketFromSubject(c.subject);
-    const withinGap = lastCommit && (c.timestamp - lastCommit.timestamp) <= RECONSTRUCT_GAP_MS;
-    if (last && sameTicket && withinGap) {
-      last.push(c);
-    } else {
-      groups.push([c]);
-    }
-  }
-  return groups;
-}
-
-function formatHHMM(ms: number): string {
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function roundDownTo5Min(ms: number): number {
-  const d = new Date(ms);
-  d.setSeconds(0, 0);
-  d.setMinutes(Math.floor(d.getMinutes() / 5) * 5);
-  return d.getTime();
-}
-
-async function polishCommitDescription(subjects: string[], groqKey: string): Promise<string | null> {
-  try {
-    const prompt = `You are writing a brief entry for a professional software engineer's daily work log.
-
-Commits from this work session:
-${subjects.map(s => `- ${s}`).join("\n")}
-
-Rewrite as a single concise professional sentence (max 15 words). Be specific about the technical work. Do not add fluff. Output ONLY the sentence.`;
-
-    const { default: Groq } = await import("groq-sdk") as any;
-    const client = new Groq({ apiKey: groqKey });
-    const completion = await client.chat.completions.create({
-      model: "openai/gpt-oss-20b",
-      max_tokens: 300,
-      temperature: 0.3,
-      reasoning_effort: "low",
-      messages: [{ role: "user", content: prompt }],
-    });
-    return completion.choices?.[0]?.message?.content?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-router.post("/reconstruct-day", async (req, res) => {
-  const schema = z.object({ date: z.string() });
-  const parsed = schema.safeParse(req.body);
+router.post("/draft-day", async (req, res) => {
+  const parsed = z.object({
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    attendance: z.string().max(20000).default(""),
+  }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   const { date } = parsed.data;
 
-  const [reposRootRow] = await db.select().from(settingsTable).where(eq(settingsTable.key, "gitReposRoot"));
-  const reposRoot = reposRootRow?.value;
-  if (!reposRoot) {
-    return res.status(503).json({ error: "Set a git repos folder in Settings first" });
-  }
+  const [rootRow] = await db.select().from(settingsTable).where(eq(settingsTable.key, "gitReposRoot"));
+  const roots = String(rootRow?.value ?? "").split(",").map(r => r.trim().replace(/\/+$/, "")).filter(Boolean);
+  if (!roots.length) return res.status(503).json({ error: "Set a git repos folder in Settings first" });
 
-  const authorEmail = await getGitAuthorEmail();
-  if (!authorEmail) {
-    return res.status(503).json({ error: "Could not determine your git author email — run `git config --global user.email you@example.com`" });
-  }
-
-  let repos: string[];
   try {
-    repos = await findGitRepos(reposRoot);
+    // Local midnight to local midnight.
+    const [y, m, d] = date.split("-").map(Number);
+    const dayStart = new Date(y, m - 1, d).getTime();
+    const dayEnd = new Date(y, m - 1, d + 1).getTime();
+
+    const repos = (await Promise.all(roots.map(r => findGitRepos(r)))).flat();
+    const email = await execFileAsync("git", ["config", "--get", "user.email"]).then(r => r.stdout.trim()).catch(() => "");
+    const [fromGit, fromClaude, existing] = await Promise.all([
+      email ? gitSignals(repos, email, dayStart, dayEnd) : [],
+      claudeSignals(roots, dayStart, dayEnd),
+      db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date)),
+    ]);
+    const attendance = parseAttendance(parsed.data.attendance);
+    // "node-22" or "release-2" look like tickets; only trust prefixes already logged.
+    const logged: { ticketId: string }[] = await db.select({ ticketId: timeEntriesTable.ticketId }).from(timeEntriesTable);
+    const signals = withKnownPrefixes([...fromGit, ...fromClaude], logged.map(r => r.ticketId));
+    const draft = buildDraft({ signals, attendance: attendance.intervals, existing });
+    if (!email) draft.warnings.push("No git user.email configured, so commits were skipped");
+
+    res.json({
+      entries: draft.entries.map(e => ({ ...e, date, durationHours: calcDuration(e.startTime, e.endTime) })),
+      gaps: draft.gaps,
+      warnings: [...attendance.warnings, ...draft.warnings],
+      scanned: { roots, repos: repos.length, git: fromGit.length, claude: fromClaude.length },
+    });
   } catch (err) {
     req.log.error(err);
-    return res.status(500).json({ error: "Could not scan the git repos folder" });
+    res.status(500).json({ error: "Could not draft the day" });
   }
-  if (repos.length === 0) {
-    return res.json({ entries: [], count: 0 });
-  }
-
-  const allCommits = (await Promise.all(repos.map(r => getCommitsForDay(r, authorEmail, date)))).flat();
-  if (allCommits.length === 0) {
-    return res.json({ entries: [], count: 0 });
-  }
-
-  const groups = groupCommits(allCommits);
-  const groqKey = await getCredential("groq.apiKey", "GROQ_API_KEY");
-
-  const entries: ParsedBulkEntry[] = [];
-  let cursorMs: number | null = null;
-  for (const group of groups) {
-    const rawStartMs = roundDownTo5Min(group[0].timestamp);
-    const startMs = cursorMs !== null ? Math.max(cursorMs, rawStartMs) : rawStartMs;
-    let endMs = Math.max(group.at(-1)!.timestamp + RECONSTRUCT_BUFFER_MS, startMs + RECONSTRUCT_MIN_BLOCK_MS);
-    cursorMs = endMs;
-
-    const startTime = formatHHMM(startMs);
-    const endTime = formatHHMM(endMs);
-    const durationHours = calcDuration(startTime, endTime);
-    if (durationHours <= 0) continue; // day rolled past midnight — drop rather than emit a bogus row
-
-    const subjects = group.map(c => c.subject);
-    const description = (groqKey ? await polishCommitDescription(subjects, groqKey) : null)
-      ?? subjects[0].replace(/^[A-Za-z]+-\d+\s*[:\-]?\s*/i, "").trim()
-      ?? subjects[0];
-
-    entries.push({
-      date,
-      startTime,
-      endTime,
-      ticketId: extractTicketFromSubject(group[0].subject),
-      description,
-      durationHours,
-    });
-  }
-
-  res.json({ entries, count: entries.length });
 });
 
 // ─────────────────────────────────────────────────────────
@@ -714,6 +597,7 @@ router.post("/bulk-import", async (req, res) => {
   const existingKeys = new Set(
     existingRows.map(r => `${r.date}|${r.startTime}|${r.endTime}`)
   );
+  const taken = [...existingRows];
 
   const created: number[] = [];
   const skipped: string[] = [];
@@ -723,6 +607,11 @@ router.post("/bulk-import", async (req, res) => {
     const key = `${entry.date}|${entry.startTime}|${entry.endTime}`;
     if (existingKeys.has(key)) {
       skipped.push(`${entry.date} ${entry.startTime}–${entry.endTime} ${entry.ticketId}`);
+      continue;
+    }
+    const invalid = spanError(entry, taken);
+    if (invalid) {
+      errors.push(`${entry.date} ${entry.startTime}–${entry.endTime} ${entry.ticketId}: ${invalid}`);
       continue;
     }
     try {
@@ -737,6 +626,7 @@ router.post("/bulk-import", async (req, res) => {
       }).returning({ id: timeEntriesTable.id });
       created.push(row.id);
       existingKeys.add(key); // prevent double-import within same batch
+      taken.push(entry as typeof taken[number]);
     } catch (err) {
       errors.push(`${entry.date} ${entry.startTime}: ${err instanceof Error ? err.message : "error"}`);
     }
@@ -831,18 +721,40 @@ router.get("/basecamp-compare", async (req, res) => {
     const synced: typeof uniqueBcEntries = [];
     const basecampOnly: typeof uniqueBcEntries = [];
 
+    // Settle unconfirmed dispatches first, so they can't be offered for pull or push.
+    for (const lr of localRows) {
+      if (lr.basecampSynced || !(await getSetting(`bcPending:${lr.id}`))) continue;
+      const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds as Set<string>);
+      if (!copy) continue;
+      lr.basecampSynced = true;
+      lr.basecampTimeEntryId = copy.id;
+      localSyncedIds.add(copy.id);
+      await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
+      await db.delete(settingsTable).where(eq(settingsTable.key, `bcPending:${lr.id}`));
+    }
+
     for (const bc of uniqueBcEntries) {
       if (localSyncedIds.has(bc.id)) {
         synced.push(bc);
       } else {
-        // Secondary match: same date + same hours (within 0.02h) + similar description
+        // Secondary match: same date, same hours, same ticket, not already claimed
         const similarLocal = localRows.find(lr =>
+          !lr.basecampTimeEntryId && !lr.basecampSynced &&
           lr.date === bc.date &&
           Math.abs(lr.durationHours - bc.hours) < 0.02 &&
-          (lr.description.toLowerCase().includes(bc.parsedTicketId?.toLowerCase() ?? "____") ||
-           bc.description.toLowerCase().includes(lr.ticketId.toLowerCase()))
+          namesTicket(`${bc.parsedTicketId ?? ""} ${bc.description}`, lr.ticketId)
         );
         if (similarLocal) {
+          // Remember an exact copy, or the next dispatch would log it again. A
+          // looser match is only a guess, and a wrong link could later delete
+          // someone's hand-logged time.
+          if (findRemoteCopy([bc], similarLocal, bc.date, new Set())) {
+            similarLocal.basecampSynced = true;
+            similarLocal.basecampTimeEntryId = bc.id;
+            await db.update(timeEntriesTable)
+              .set({ basecampSynced: true, basecampTimeEntryId: bc.id })
+              .where(eq(timeEntriesTable.id, similarLocal.id));
+          }
           synced.push(bc);
         } else {
           basecampOnly.push(bc);
@@ -850,12 +762,8 @@ router.get("/basecamp-compare", async (req, res) => {
       }
     }
 
-    // localOnly: entries in DB that are not synced and don't have a Basecamp match
-    const syncedBcIds = new Set(synced.map(e => e.id));
-    const localOnly = localRows.filter(lr =>
-      !lr.basecampSynced &&
-      !uniqueBcEntries.some(bc => syncedBcIds.has(bc.id) && localSyncedIds.has(bc.id) && lr.basecampTimeEntryId === bc.id)
-    );
+    // localOnly: entries in DB that are not in Basecamp yet
+    const localOnly = localRows.filter(lr => !lr.basecampSynced);
 
     res.json({
       fromDate,
@@ -906,6 +814,8 @@ router.post("/basecamp-pull", async (req, res) => {
 
   for (const entry of parsed.data.entries) {
     try {
+      const [already] = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.basecampTimeEntryId, entry.id));
+      if (already) continue;
       // Use user-provided times or estimate (start at 09:00, end = start + hours)
       let startTime = entry.startTime ?? "09:00";
       let endTime = entry.endTime;
@@ -1437,7 +1347,7 @@ router.post("/generate-email-preview", async (req, res) => {
   try {
     const { text: summaryText, aiEnhanced } = await generateSummaryParagraph(entries, parsed.data.attempt);
     const { subject, body, fromEmail, toEmails, ccEmails } = await buildEmailContent(entries, parsed.data.date, summaryText);
-    res.json({ subject, body, fromEmail, toEmails, ccEmails, aiEnhanced });
+    res.json({ ...({ subject, body, fromEmail, toEmails, ccEmails, aiEnhanced }), alreadySentAt: (await getSetting(`emailSent:${parsed.data.date}`)) || null });
   } catch (err: unknown) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Failed to generate preview" });
   }
@@ -1446,18 +1356,41 @@ router.post("/generate-email-preview", async (req, res) => {
 // ─────────────────────────────────────────────────────────
 // POST /api/entries/submit-day
 // ─────────────────────────────────────────────────────────
+// Dates being dispatched right now: a second click or window must wait.
+const dispatching = new Set<string>();
+
+async function putSetting(key: string, value: string): Promise<void> {
+  await db.insert(settingsTable).values({ key, value })
+    .onConflictDoUpdate({ target: settingsTable.key, set: { value } });
+}
+
 router.post("/submit-day", async (req, res) => {
+  const date = String(req.body?.date ?? "");
+  if (dispatching.has(date)) return res.status(409).json({ error: "This day is already being dispatched" });
+  dispatching.add(date);
+  try {
+    await submitDay(req, res);
+  } catch (err) {
+    req.log.error(err);
+    if (!res.headersSent) res.status(500).json({ error: "Dispatch failed" });
+  } finally {
+    dispatching.delete(date);
+  }
+});
+
+async function submitDay(req: Request, res: Response) {
   const schema = z.object({
     date: z.string(),
     sendEmail: z.boolean().optional().default(true),
     pushToBasecamp: z.boolean().optional().default(true),
     emailBody: z.string().optional(),
     emailSubject: z.string().optional(),
+    resendEmail: z.boolean().optional().default(false),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
-  const { date, sendEmail, pushToBasecamp, emailBody: previewBody, emailSubject: previewSubject } = parsed.data;
+  const { date, resendEmail, sendEmail, pushToBasecamp, emailBody: previewBody, emailSubject: previewSubject } = parsed.data;
   const entries = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
 
   const result: {
@@ -1476,7 +1409,10 @@ router.post("/submit-day", async (req, res) => {
   };
 
   // ─── EMAIL ─────────────────────────────────────────────
-  if (sendEmail) {
+  const sentAt = await getSetting(`emailSent:${date}`);
+  if (sendEmail && sentAt && !resendEmail) {
+    result.emailError = `Not sent again: this day's email already went out on ${new Date(sentAt).toLocaleString()}`;
+  } else if (sendEmail) {
     try {
       const gmailUser = await getCredential("gmail.user", "GMAIL_USER");
       const gmailPass = await getCredential("gmail.password", "GMAIL_APP_PASSWORD");
@@ -1509,6 +1445,8 @@ router.post("/submit-day", async (req, res) => {
         secure: true,
         auth: { user: gmailUser.trim(), pass: gmailPass.trim() },
         tls: { servername: "smtp.gmail.com" },
+        connectionTimeout: 15_000,
+        socketTimeout: 30_000,
       });
 
       const mailOptions: nodemailer.SendMailOptions = {
@@ -1523,7 +1461,18 @@ router.post("/submit-day", async (req, res) => {
         mailOptions.cc = ccEmails;
       }
 
-      await transporter.sendMail(mailOptions);
+      // Recorded first: if the reply is lost or the app quits, Gmail may still
+      // have sent it, and only a deliberate tick should send it again.
+      await putSetting(`emailSent:${date}`, new Date().toISOString());
+      try {
+        await transporter.sendMail(mailOptions);
+      } catch (err) {
+        if (!definitelyNotSent(err)) {
+          throw new Error(`The email may or may not have been sent (${err instanceof Error ? err.message : "no reply"}). Check your Sent folder.`);
+        }
+        await putSetting(`emailSent:${date}`, sentAt);
+        throw err;
+      }
       result.emailSent = true;
     } catch (err: unknown) {
       result.emailError = err instanceof Error ? err.message : "Unknown email error";
@@ -1599,16 +1548,21 @@ router.post("/submit-day", async (req, res) => {
       async function findTodoInLatestSprint(ticketNumber: string): Promise<{ listId: string; todoId: string; assigneeId: string | null } | null> {
         const matches: { listId: string; todoId: string; assigneeId: string | null }[] = [];
 
+        const unread: string[] = [];
         for (const listId of sortedListIds) {
           try {
             const todos = await fetchSprintListTodos(listId);
-            const match = todos.find(t => t.content?.includes(ticketNumber));
+            const match = todos.find(t => namesTicket(t.content ?? "", ticketNumber));
             if (match) matches.push({ listId, todoId: match.todoId, assigneeId: match.assigneeId });
-          } catch {
-            continue;
+          } catch (err) {
+            // A deleted list (404) holds nothing; any other failure hides todos.
+            if ((err as { response?: { status?: number } })?.response?.status !== 404) unread.push(listId);
           }
         }
 
+        if (matches.length === 0 && unread.length) {
+          throw new Error(`could not read to-do list ${unread.join(", ")}, so no new to-do was created. Try again, or remove that list in Settings`);
+        }
         if (matches.length === 0) return null;
         return matches.sort((a, b) => parseInt(b.listId) - parseInt(a.listId))[0];
       }
@@ -1689,11 +1643,8 @@ router.post("/submit-day", async (req, res) => {
           const name = nameMatch?.[1]?.trim() ?? "";
           // Merge name into existing cache entry if present, otherwise seed it
           const existing = getCachedSprintList(listId);
-          setCachedSprintList(listId, {
-            todos: existing?.todos ?? [],
-            name,
-            expiresAt: existing?.expiresAt ?? 0,
-          });
+          // Never cache a list without its todos: it would look empty.
+          if (existing) setCachedSprintList(listId, { ...existing, name });
           return name;
         } catch {
           return "";
@@ -1810,7 +1761,7 @@ router.post("/submit-day", async (req, res) => {
         }
       }
 
-      async function logTimeOnTodo(todoId: string, hours: number, description: string): Promise<string | null> {
+      async function logTimeOnTodo(todoId: string, hours: number, description: string): Promise<{ id: string } | { rejected: boolean }> {
         const xmlData = `<time-entry>
           <date>${date}</date>
           <hours>${hours.toFixed(2)}</hours>
@@ -1835,12 +1786,35 @@ router.post("/submit-day", async (req, res) => {
             // actual cause of the duplicate-entries bug this was fixing).
             const bodyMatch = String(r.data).match(/<id[^>]*>(\d+)<\/id>/);
             const locationMatch = String(r.headers?.location ?? "").match(/\/(\d+)(?:\.\w+)?$/);
-            return bodyMatch?.[1] ?? locationMatch?.[1] ?? null;
+            const id = bodyMatch?.[1] ?? locationMatch?.[1];
+            return id ? { id } : { rejected: false };
           }
-          return null;
-        } catch {
-          return null;
+          return { rejected: false };
+        } catch (err) {
+          return { rejected: definitelyRejected(err) };
         }
+      }
+
+      /** The id of this entry on the todo if an earlier attempt did create it. Throws if unreadable. */
+      async function findLogged(todoId: string, entry: { durationHours: number; description: string }): Promise<string | undefined> {
+        const r = await axios.get(`https://jintech.basecamphq.com/todo_items/${todoId}/time_entries.xml`, { auth, responseType: "text" })
+          .catch(err => {
+            if (err?.response?.status === 404) return { data: "" }; // todo is gone, so is its time
+            throw err;
+          });
+        const claimed = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+        return findRemoteCopy(
+          parseBasecampTimeEntriesXml(String(r.data), userId!), entry, date,
+          new Set(claimed.map((c: { basecampTimeEntryId: string | null }) => c.basecampTimeEntryId ?? "")),
+        )?.id;
+      }
+
+      async function markSynced(entryId: number, timeEntryId: string) {
+        await db.update(timeEntriesTable)
+          .set({ basecampSynced: true, basecampTimeEntryId: timeEntryId })
+          .where(eq(timeEntriesTable.id, entryId));
+        await db.delete(settingsTable).where(eq(settingsTable.key, `bcPending:${entryId}`));
+        result.basecampPushed++;
       }
 
       for (const entry of entries) {
@@ -1855,6 +1829,16 @@ router.post("/submit-day", async (req, res) => {
         const ticketNumber = ticketMatch[0];
 
         try {
+          // An earlier attempt whose outcome is unknown: look before posting again.
+          const pendingTodo = await getSetting(`bcPending:${entry.id}`);
+          if (pendingTodo) {
+            const existing = await findLogged(pendingTodo, entry);
+            if (existing) {
+              await markSynced(entry.id, existing);
+              continue;
+            }
+          }
+
           let todo = await findTodoInLatestSprint(ticketNumber);
 
           if (!todo) {
@@ -1905,15 +1889,17 @@ router.post("/submit-day", async (req, res) => {
             await assignTodoToUser(todo.todoId);
           }
 
-          const timeEntryId = await logTimeOnTodo(todo.todoId, entry.durationHours, entry.description);
+          // Recorded before the request, so a crash or timeout can't lose the fact.
+          await putSetting(`bcPending:${entry.id}`, todo.todoId);
+          const logged = await logTimeOnTodo(todo.todoId, entry.durationHours, entry.description);
 
-          if (timeEntryId) {
-            await db.update(timeEntriesTable)
-              .set({ basecampSynced: true, basecampTimeEntryId: timeEntryId })
-              .where(eq(timeEntriesTable.id, entry.id));
-            result.basecampPushed++;
+          if ("id" in logged) {
+            await markSynced(entry.id, logged.id);
+          } else if (logged.rejected) {
+            await db.delete(settingsTable).where(eq(settingsTable.key, `bcPending:${entry.id}`));
+            result.basecampErrors.push(`Basecamp rejected the time entry for ${ticketNumber}`);
           } else {
-            result.basecampErrors.push(`Time entry POST failed for ${ticketNumber}`);
+            result.basecampErrors.push(`No confirmation for ${ticketNumber}: the next dispatch will check Basecamp before posting again`);
           }
         } catch (err: unknown) {
           result.basecampErrors.push(
@@ -1925,6 +1911,6 @@ router.post("/submit-day", async (req, res) => {
   }
 
   res.json(result);
-});
+}
 
 export default router;

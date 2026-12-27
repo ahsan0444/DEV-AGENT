@@ -35,6 +35,7 @@ interface EmailPreview {
   toEmails: string;
   ccEmails?: string;
   aiEnhanced: boolean;
+  alreadySentAt?: string | null;
 }
 
 interface AnomalyWarning {
@@ -83,6 +84,7 @@ export function SubmitDayModal({
   useEffect(() => {
     if (!isOpen) return;
     setPhase("confirm");
+    setSendEmail(true);
     setPreviewState("idle");
     setEmailPreview(null);
     setAttemptCount(0);
@@ -114,6 +116,8 @@ export function SubmitDayModal({
       setEmailPreview(data);
       setEditedSubject(data.subject);
       setEditedBody(data.body);
+      // Sending a second time has to be a deliberate tick.
+      if (data.alreadySentAt && attempt === 0) setSendEmail(false);
       setPreviewState("ready");
     } catch {
       setPreviewState("error");
@@ -133,9 +137,10 @@ export function SubmitDayModal({
       setWasDispatching(true);
     } else if (wasDispatching && !isSubmitting && phase === "dispatching") {
       setWasDispatching(false);
-      setPhase("results");
+      // A failed request has no result: go back with the edits intact.
+      setPhase(submitResult ? "results" : "confirm");
     }
-  }, [isSubmitting, phase, wasDispatching]);
+  }, [isSubmitting, phase, wasDispatching, submitResult]);
 
   // Auto-close after success — "success" must not require an email that was never asked to send.
   const allGood = !!submitResult && (
@@ -160,6 +165,8 @@ export function SubmitDayModal({
     onSubmit({
       date,
       sendEmail,
+      // Ticking the box after the "already sent" notice is the confirmation.
+      resendEmail: sendEmail && !!emailPreview?.alreadySentAt,
       pushToBasecamp,
       ...(usePreviewContent && emailPreview
         ? { emailBody: editedBody, emailSubject: editedSubject }
@@ -183,7 +190,7 @@ export function SubmitDayModal({
         if (!open && phase !== "dispatching") onClose();
       }}
     >
-      <DialogContent className="sm:max-w-[760px] bg-card border-border overflow-hidden p-0 max-h-[85vh] flex flex-col">
+      <DialogContent onInteractOutside={e => e.preventDefault()} className="sm:max-w-[760px] bg-card border-border overflow-hidden p-0 max-h-[85vh] flex flex-col">
         <AnimatePresence mode="wait">
 
           {/* ══ Confirm: entries + email preview + Basecamp, one screen ══════ */}
@@ -264,6 +271,11 @@ export function SubmitDayModal({
                       <Mail className="w-3.5 h-3.5 text-muted-foreground" /> Send Daily Log Email
                     </Label>
                   </div>
+                  {emailPreview?.alreadySentAt && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400 pl-7">
+                      Already sent {new Date(emailPreview.alreadySentAt).toLocaleString()}. Tick the box to send it again.
+                    </p>
+                  )}
                   <div className="flex items-center space-x-3">
                     <Checkbox id="basecamp" checked={pushToBasecamp} onCheckedChange={(c) => setPushToBasecamp(c as boolean)} />
                     <Label htmlFor="basecamp" className="text-sm cursor-pointer flex items-center gap-2">

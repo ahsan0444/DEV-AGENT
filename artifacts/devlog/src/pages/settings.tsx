@@ -618,8 +618,8 @@ export default function SettingsPage() {
 
                       <FormSection
                         icon={GitCommit}
-                        title="Reconstruct Day"
-                        description='Folder to scan for git repos when drafting entries from your commits (Daily Log → ⋯ → "Reconstruct day"). Left blank, that feature is unavailable.'
+                        title="Draft My Day"
+                        description='Folder to scan for git repos and Claude Code sessions (Daily Log → ⋯ → "Draft my day"). Use the folder that holds all your repos; separate several with commas.'
                       >
                         <FormField
                           control={form.control}

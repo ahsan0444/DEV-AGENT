@@ -28,7 +28,7 @@ import { useIntegrationsHooks } from "@/hooks/use-integrations";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
-import { useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue, useReconstructDay } from "@workspace/api-client-react/src/generated/api";
+import { useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue } from "@workspace/api-client-react/src/generated/api";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
@@ -39,6 +39,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { BulkImportModal } from "@/components/bulk-import-modal";
+import { DraftDayModal } from "@/components/draft-day-modal";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { BasecampSyncModal } from "@/components/basecamp-sync-modal";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
@@ -52,7 +57,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import type { TimeEntry, JiraTicketDetail, ParsedBulkEntry, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
+import type { TimeEntry, JiraTicketDetail, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
 
 // Drag-and-drop imports from @dnd-kit
 import {
@@ -232,7 +237,7 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast }: Sort
               on touch/mobile where they'd otherwise sit invisible but still take up
               row width and push the duration pill off-screen) */}
           <div className="shrink-0 flex items-center gap-1">
-            <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+            <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
               {isLast && (
                 <TooltipProvider delayDuration={200}>
                   <Tooltip>
@@ -250,10 +255,10 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast }: Sort
                 </TooltipProvider>
               )}
               <MoveTicketMenu ticketId={entry.ticketId} />
-              <Button variant="ghost" size="icon" onClick={() => onEdit(entry)} className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/40">
+              <Button variant="ghost" size="icon" aria-label="Edit entry" onClick={() => onEdit(entry)} className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/40">
                 <Edit2 className="w-3.5 h-3.5" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={() => onDelete(entry.id)} className="h-7 w-7 text-red-500/70 dark:text-red-400/60 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10">
+              <Button variant="ghost" size="icon" aria-label="Delete entry" onClick={() => onDelete(entry.id)} className="h-7 w-7 text-red-500/70 dark:text-red-400/60 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10">
                 <Trash className="w-3.5 h-3.5" />
               </Button>
             </div>
@@ -340,6 +345,7 @@ export default function DailyLog() {
    * end time here so the new entry modal pre-fills startTime with it.
    */
   const [continuedFromTime, setContinuedFromTime] = useState<string | undefined>(undefined);
+  const [prefilledEnd, setPrefilledEnd] = useState<string | undefined>(undefined);
   // Set when the last entry save failed — modal stays open, this shows why.
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -376,18 +382,24 @@ export default function DailyLog() {
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bcSyncOpen, setBcSyncOpen] = useState(false);
 
-  // "Reconstruct Day" — drafts entries from git commits, then reuses the
-  // Bulk Import modal's review/edit/save flow (see BulkImportModal's
-  // initialEntries prop) instead of building a parallel review UI.
-  const [reconstructedEntries, setReconstructedEntries] = useState<ParsedBulkEntry[] | undefined>(undefined);
-  const { mutate: reconstructDay, isPending: isReconstructing } = useReconstructDay();
+  const [draftDayOpen, setDraftDayOpen] = useState(false);
 
   // Minute-granularity clock for workdayStatus below — that only ever compares
   // hour/minute, so ticking it every second (like the header's LiveClock)
   // would re-render the whole page 60x more often than the value can change.
   const [currentMinute, setCurrentMinute] = useState(() => new Date());
   useEffect(() => {
-    const id = setInterval(() => setCurrentMinute(new Date()), 60_000);
+    let today = new Date();
+    const id = setInterval(() => {
+      const now = new Date();
+      setCurrentMinute(now);
+      if (now.toDateString() === today.toDateString()) return;
+      // Left open overnight: follow "today", unless a dialog is mid-edit.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const previous = today.toDateString();
+      today = now;
+      setCurrentDate(d => (d.toDateString() === previous ? now : d));
+    }, 60_000);
     return () => clearInterval(id);
   }, []);
 
@@ -416,7 +428,9 @@ export default function DailyLog() {
   // Keyboard shortcuts (when not typing in a field) — see the "?" cheatsheet in the shell.
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (isTypingTarget(e.target)) return;
+      if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys belong to whatever dialog or menu is open, not the page behind it.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       const key = e.key.toLowerCase();
       if (key === "n") {
         e.preventDefault();
@@ -515,11 +529,12 @@ export default function DailyLog() {
   const goToday = () => setCurrentDate(new Date());
 
   // ── Entry modal helpers ──────────────────────────────
-  const openNewEntry = useCallback((ticket = "", desc = "", fromTime?: string) => {
+  const openNewEntry = useCallback((ticket = "", desc = "", fromTime?: string, toTime?: string) => {
     setEditingEntry(null);
     setPrefilledTicket(ticket);
     setPrefilledDesc(desc);
     setContinuedFromTime(fromTime);
+    setPrefilledEnd(toTime);
     setSaveError(null);
     setEntryModalOpen(true);
   }, []);
@@ -567,6 +582,8 @@ export default function DailyLog() {
       // deleteEntry's own onError toast already reported the failure.
     }
   };
+
+  const [pendingDelete, setPendingDelete] = useState<TimeEntry | null>(null);
 
   const closeEntryModal = () => {
     setEntryModalOpen(false);
@@ -729,34 +746,9 @@ export default function DailyLog() {
                       <FileText className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                       Bulk import logs
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      className="text-xs cursor-pointer gap-2"
-                      disabled={isReconstructing}
-                      onClick={() => {
-                        setReconstructedEntries(undefined);
-                        reconstructDay(
-                          { data: { date: dateStr } },
-                          {
-                            onSuccess: (result) => {
-                              if (result.count === 0) {
-                                toast({ title: "No commits found", description: `No git commits found for ${dateStr}.` });
-                                return;
-                              }
-                              setReconstructedEntries(result.entries);
-                              setBulkImportOpen(true);
-                            },
-                            onError: (err: any) =>
-                              toast({
-                                title: "Couldn't reconstruct day",
-                                description: err?.response?.data?.error || err?.message || "Try again.",
-                                variant: "destructive",
-                              }),
-                          }
-                        );
-                      }}
-                    >
-                      {isReconstructing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GitCommit className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />}
-                      Reconstruct day (git)
+                    <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setDraftDayOpen(true)}>
+                      <GitCommit className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                      Draft my day
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBcSyncOpen(true)}>
                       <RefreshCw className="w-3.5 h-3.5 text-green-600 dark:text-green-400" />
@@ -831,6 +823,7 @@ export default function DailyLog() {
                     variant="ghost" size="icon"
                     className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-r border-border"
                     onClick={prevDay}
+                    aria-label="Previous day"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </Button>
@@ -851,19 +844,20 @@ export default function DailyLog() {
                     variant="ghost" size="icon"
                     className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-l border-border"
                     onClick={nextDay}
+                    aria-label="Next day"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
                   </Button>
                 </div>
                 {isViewingToday && (
-                  <span className="hidden sm:inline-block text-primary bg-primary/10 px-2 py-1 rounded font-mono text-[10px] uppercase tracking-wider font-bold shrink-0">
+                  <span className="hidden xl:inline-block text-primary bg-primary/10 px-2 py-1 rounded font-mono text-[10px] uppercase tracking-wider font-bold shrink-0">
                     Today
                   </span>
                 )}
               </div>
 
               <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-                <div className="hidden sm:flex flex-col items-end">
+                <div className="hidden xl:flex flex-col items-end">
                   <span className="text-muted-foreground text-[10px] uppercase tracking-wide">Total Time</span>
                   <span className="font-mono text-sm font-bold text-primary tabular-nums">{totalHours.toFixed(2)}h</span>
                 </div>
@@ -985,7 +979,7 @@ export default function DailyLog() {
                                 startTime={row.startTime}
                                 endTime={row.endTime}
                                 minutes={row.minutes}
-                                onLog={() => openNewEntry("", "", row.startTime)}
+                                onLog={() => openNewEntry("", "", row.startTime, row.endTime)}
                               />
                             );
                           }
@@ -995,7 +989,7 @@ export default function DailyLog() {
                               key={row.entry.id}
                               entry={row.entry}
                               onEdit={openEditEntry}
-                              onDelete={handleDeleteEntry}
+                              onDelete={(id) => setPendingDelete(localEntries.find(e => e.id === id) ?? null)}
                               onContinue={(endTime) => openNewEntry("", "", endTime)}
                               isLast={entryIdx === localEntries.length - 1}
                             />
@@ -1150,6 +1144,7 @@ export default function DailyLog() {
         prefilledTicket={prefilledTicket}
         prefilledDesc={prefilledDesc}
         continuedFromTime={continuedFromTime}
+        prefilledEnd={prefilledEnd}
         onSave={onSaveEntry}
         isSaving={isCreating || isUpdating}
         error={saveError}
@@ -1165,20 +1160,26 @@ export default function DailyLog() {
         submitResult={submitResult}
       />
 
-      {/* ══ Bulk Import Modal (also used for Reconstruct Day's review step) ══ */}
-      <BulkImportModal
-        isOpen={bulkImportOpen}
-        onClose={() => {
-          setBulkImportOpen(false);
-          setReconstructedEntries(undefined);
-        }}
-        onImported={() => {
-          // Don't close here — the modal shows its own "done" summary phase
-          // and closes itself (via onClose) once the user dismisses it.
-          // entries will auto-refetch via react-query invalidation
-        }}
-        initialEntries={reconstructedEntries}
-      />
+      <AlertDialog open={!!pendingDelete} onOpenChange={open => !open && setPendingDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingDelete && `${pendingDelete.startTime}–${pendingDelete.endTime} ${pendingDelete.ticketId}`}
+              {pendingDelete?.basecampSynced && ". Its Basecamp time entry is deleted too."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => pendingDelete && handleDeleteEntry(pendingDelete.id)}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ══ Bulk Import Modal ═══════════════════════════════ */}
+      <BulkImportModal isOpen={bulkImportOpen} onClose={() => setBulkImportOpen(false)} />
+
+      <DraftDayModal isOpen={draftDayOpen} onClose={() => setDraftDayOpen(false)} date={dateStr} />
 
       {/* ══ Basecamp Sync Modal ═════════════════════════════ */}
       <BasecampSyncModal

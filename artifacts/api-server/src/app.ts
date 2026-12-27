@@ -1,9 +1,13 @@
 import express, { type Express } from "express";
-import cors from "cors";
 import path from "node:path";
 import pinoHttp from "pino-http";
+import axios from "axios";
 import router from "./routes";
 import { logger } from "./lib/logger";
+import { HOST, isAllowedRequest } from "./lib/security";
+
+// Basecamp and Jira calls must give up rather than hang a dispatch forever.
+axios.defaults.timeout = 30_000;
 
 const app: Express = express();
 
@@ -26,7 +30,11 @@ app.use(
     },
   }),
 );
-app.use(cors());
+// No CORS headers on purpose: the UI is always same-origin.
+app.use((req, res, next) => {
+  if (isAllowedRequest(req.headers.host, req.headers.origin, HOST !== "127.0.0.1")) return next();
+  res.status(403).json({ error: "Forbidden" });
+});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

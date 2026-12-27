@@ -52,19 +52,16 @@ size/memory, or a packaged `.dmg`/installer.
 
 ## How it works
 
-- `src-tauri/src/main.rs` — the Rust shell. On startup: resolves the app
-  data dir, loads/creates the AES key via the OS keychain (`keyring` crate,
-  same role as Electron's `safeStorage`), spawns the bundled Node backend
-  as a child process with the right env vars, waits for it to come up, then
-  opens a window pointed at `http://localhost:51737`.
-- `src/server.ts` → bundled by `build.mjs` into `dist/server.mjs` — a thin
-  entry that imports api-server's `start.ts` (the same embeddable entrypoint
-  Electron's `main.ts` uses) and calls `startServer(port)`. This is
-  necessary because api-server's own `dist/index.mjs` is the dev-CLI entry —
-  it loads `.env` and always binds `.env`'s `PORT`, ignoring anything set
-  here.
-- Frontend and backend are otherwise unchanged — same `devlog` build output,
-  same `api-server` Express app.
+- `src-tauri/src/main.rs` — the Rust shell. Loads or creates the AES key
+  (`encryption-key.txt`, mode 0600, never overwritten), starts the Node server
+  on `127.0.0.1:51737` and opens a window on it. Server output goes to
+  `server.log` in the app data folder.
+- A release build runs only from files staged into the `.app` by `stage.mjs`
+  (server, UI, migrations, `better-sqlite3`, Node). `tauri dev` runs from the
+  checkout.
+- `pnpm run package:mac` builds, stages and bundles. The app is unsigned.
+- The database is snapshotted daily into `backups/` in the app data folder
+  (14 kept).
 
 ## Running it locally
 

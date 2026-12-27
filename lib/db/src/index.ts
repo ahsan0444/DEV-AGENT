@@ -4,6 +4,7 @@ import { migrate as migrateSqlite } from "drizzle-orm/better-sqlite3/migrator";
 import pg from "pg";
 import Database from "better-sqlite3";
 import path from "node:path";
+import { backupDatabase } from "./backup";
 import * as pgSchema from "./schema/pg";
 import * as sqliteSchema from "./schema/sqlite";
 
@@ -28,6 +29,18 @@ function createDb() {
     const sqlite = new Database(process.env.SQLITE_DB_PATH);
     sqlite.pragma("journal_mode = WAL");
     const sqliteDb = drizzleSqlite(sqlite, { schema: sqliteSchema });
+    // Before migrating, then daily for an app left open. A failed backup is
+    // reported but must not stop the app from starting.
+    const dbPath = process.env.SQLITE_DB_PATH;
+    const backup = () => {
+      try {
+        backupDatabase(sqlite, dbPath);
+      } catch (err) {
+        console.error("Database backup failed:", err);
+      }
+    };
+    backup();
+    setInterval(backup, 60 * 60 * 1000).unref();
     // Idempotent — drizzle tracks applied migrations in its own table, so this
     // is a no-op after the first run. Path defaults to this package's own
     // migrations folder (dev/test); the packaged Electron app overrides it to

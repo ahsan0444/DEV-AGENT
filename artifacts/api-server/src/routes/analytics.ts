@@ -11,6 +11,7 @@ import { Router } from "express";
 import { db, timeEntriesTable } from "@workspace/db";
 import { and, gte, lte } from "drizzle-orm";
 import { z } from "zod/v4";
+import { dateRange } from "../lib/time.js";
 
 const router = Router();
 
@@ -28,24 +29,8 @@ router.get("/", async (req, res) => {
 
   const { range, date } = parsed.data;
 
-  let startDate: string;
-  let endDate: string;
-
-  if (range === "week") {
-    const d = new Date(date);
-    const dayOfWeek = d.getDay() === 0 ? 6 : d.getDay() - 1; // Mon=0
-    const monday = new Date(d);
-    monday.setDate(d.getDate() - dayOfWeek);
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    startDate = monday.toISOString().slice(0, 10);
-    endDate = sunday.toISOString().slice(0, 10);
-  } else {
-    const d = new Date(date);
-    startDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-    const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-    endDate = lastDay.toISOString().slice(0, 10);
-  }
+  if (Number.isNaN(Date.parse(date))) return res.status(400).json({ error: "Invalid date" });
+  const { startDate, endDate } = dateRange(range === "week" ? "week" : "month", date);
 
   try {
     const entries = await db

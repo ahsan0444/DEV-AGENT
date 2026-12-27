@@ -253,29 +253,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/BulkImportResult"
 
-  /entries/reconstruct-day:
-    post:
-      operationId: reconstructDay
-      tags: [entries]
-      summary: Draft time entries for a date from that day's local git commits
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                date:
-                  type: string
-              required: [date]
-      responses:
-        "200":
-          description: Drafted entries preview (same shape as bulk-parse)
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BulkParseResult"
-
   /entries/basecamp-compare:
     get:
       operationId: basecampCompare
@@ -659,6 +636,9 @@ components:
         emailSubject:
           type: string
           description: Pre-edited email subject from the preview modal
+        resendEmail:
+          type: boolean
+          description: Send even though this day's email already went out
       required:
         - date
 
@@ -782,7 +762,7 @@ components:
           description: Target logged hours per day
         gitReposRoot:
           type: string
-          description: Local folder scanned for git repos, used by "Reconstruct Day"
+          description: Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several)
       required:
         - basecampTodoListIds
         - emailRecipients

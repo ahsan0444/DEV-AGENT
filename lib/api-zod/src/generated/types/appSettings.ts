@@ -23,6 +23,6 @@ export interface AppSettings {
   workdayEnd: string;
   /** Target logged hours per day */
   targetHoursPerDay: number;
-  /** Local folder scanned for git repos, used by "Reconstruct Day" */
+  /** Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several) */
   gitReposRoot?: string;
 }

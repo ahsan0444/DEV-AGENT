@@ -55,6 +55,8 @@ export interface SubmitDayInput {
   emailBody?: string;
   /** Pre-edited email subject from the preview modal */
   emailSubject?: string;
+  /** Send even though this day's email already went out */
+  resendEmail?: boolean;
 }
 
 export interface SubmitDayResult {
@@ -110,7 +112,7 @@ export interface AppSettings {
   workdayEnd: string;
   /** Target logged hours per day */
   targetHoursPerDay: number;
-  /** Local folder scanned for git repos, used by "Reconstruct Day" */
+  /** Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several) */
   gitReposRoot?: string;
 }
 
@@ -317,10 +319,6 @@ export type ValidateDayBody = {
 
 export type BulkParseEntriesBody = {
   text: string;
-};
-
-export type ReconstructDayBody = {
-  date: string;
 };
 
 export type BasecampCompareParams = {

@@ -40,7 +40,6 @@ import type {
   JiraTransitionsResponse,
   ListEntriesParams,
   RecentTicketsResponse,
-  ReconstructDayBody,
   SaveServiceCredentialsInput,
   SearchJiraTicketsParams,
   ServicesStatusResponse,
@@ -1070,92 +1069,6 @@ export const useBulkImportEntries = <
   TContext
 > => {
   return useMutation(getBulkImportEntriesMutationOptions(options));
-};
-
-/**
- * @summary Draft time entries for a date from that day's local git commits
- */
-export const getReconstructDayUrl = () => {
-  return `/api/entries/reconstruct-day`;
-};
-
-export const reconstructDay = async (
-  reconstructDayBody: ReconstructDayBody,
-  options?: RequestInit,
-): Promise<BulkParseResult> => {
-  return customFetch<BulkParseResult>(getReconstructDayUrl(), {
-    ...options,
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...options?.headers },
-    body: JSON.stringify(reconstructDayBody),
-  });
-};
-
-export const getReconstructDayMutationOptions = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof reconstructDay>>,
-    TError,
-    { data: BodyType<ReconstructDayBody> },
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationOptions<
-  Awaited<ReturnType<typeof reconstructDay>>,
-  TError,
-  { data: BodyType<ReconstructDayBody> },
-  TContext
-> => {
-  const mutationKey = ["reconstructDay"];
-  const { mutation: mutationOptions, request: requestOptions } = options
-    ? options.mutation &&
-      "mutationKey" in options.mutation &&
-      options.mutation.mutationKey
-      ? options
-      : { ...options, mutation: { ...options.mutation, mutationKey } }
-    : { mutation: { mutationKey }, request: undefined };
-
-  const mutationFn: MutationFunction<
-    Awaited<ReturnType<typeof reconstructDay>>,
-    { data: BodyType<ReconstructDayBody> }
-  > = (props) => {
-    const { data } = props ?? {};
-
-    return reconstructDay(data, requestOptions);
-  };
-
-  return { mutationFn, ...mutationOptions };
-};
-
-export type ReconstructDayMutationResult = NonNullable<
-  Awaited<ReturnType<typeof reconstructDay>>
->;
-export type ReconstructDayMutationBody = BodyType<ReconstructDayBody>;
-export type ReconstructDayMutationError = ErrorType<unknown>;
-
-/**
- * @summary Draft time entries for a date from that day's local git commits
- */
-export const useReconstructDay = <
-  TError = ErrorType<unknown>,
-  TContext = unknown,
->(options?: {
-  mutation?: UseMutationOptions<
-    Awaited<ReturnType<typeof reconstructDay>>,
-    TError,
-    { data: BodyType<ReconstructDayBody> },
-    TContext
-  >;
-  request?: SecondParameter<typeof customFetch>;
-}): UseMutationResult<
-  Awaited<ReturnType<typeof reconstructDay>>,
-  TError,
-  { data: BodyType<ReconstructDayBody> },
-  TContext
-> => {
-  return useMutation(getReconstructDayMutationOptions(options));
 };
 
 /**
