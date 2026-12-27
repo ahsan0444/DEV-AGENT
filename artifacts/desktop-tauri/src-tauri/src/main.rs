@@ -46,6 +46,9 @@ fn spawn_backend(
     cmd.env("PORT", port.to_string());
     // The server must stay on loopback whatever the parent's environment says.
     cmd.env_remove("HOST");
+    // The pipe closes however this process ends (quit, crash, kill), and the
+    // server exits with it instead of holding the port for the next launch.
+    cmd.stdin(Stdio::piped()).env("EXIT_WITH_PARENT", "1");
     for (k, v) in env_vars {
         cmd.env(k, v);
     }

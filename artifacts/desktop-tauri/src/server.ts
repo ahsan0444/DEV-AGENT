@@ -9,3 +9,8 @@
  */
 const { startServer } = await import("@workspace/api-server/start");
 await startServer(Number(process.env.PORT));
+
+// The app holds the other end of stdin; when it goes, so does the server.
+if (process.env.EXIT_WITH_PARENT) {
+  process.stdin.on("end", () => process.exit(0)).resume();
+}
