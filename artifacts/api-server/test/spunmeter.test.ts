@@ -84,3 +84,40 @@ test("passes on why SpunMeter refused a check-in", async () => {
     server.close();
   }
 });
+
+test("asks again when a read is too slow, but never repeats a write", async () => {
+  const hits: Record<string, number> = {};
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    const tool: string = msg.params?.name ?? msg.method;
+    hits[tool] = (hits[tool] ?? 0) + 1;
+    if (tool === "log_time" || (tool === "get_time_entries" && hits[tool] === 1)) return; // never answers
+    res.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "{\"list\":[]}" }] } }));
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const call = await connect("t", 200);
+    assert.deepEqual(await listEntries(call, "2026-12-01", "2026-12-01"), []);
+    await assert.rejects(call("log_time"), { name: "TimeoutError", message: /log_time/ });
+    assert.deepEqual([hits.get_time_entries, hits.log_time], [2, 1]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test("a timed-out write that did arrive counts as logged", async () => {
+  const slow = Object.assign(new Error("slow"), { name: "TimeoutError" });
+  const entry = { issue: "OA-1", date: "2026-12-01", minutes: 30, note: "n" };
+  const answering = (list: unknown[]) => (async (tool: string) => {
+    if (tool === "log_time") throw slow;
+    return { list };
+  }) as any;
+  assert.equal(await logEntry(answering([{ id: "a", date: entry.date, minutes: 30, note: "n", issue: "OA-1 x" }]), entry, new Set()), "a");
+  await assert.rejects(logEntry(answering([]), entry, new Set()), /slow/);
+});

@@ -16,6 +16,10 @@ const MARKED = "marked";
 
 type Row = LocalRow & { spunmeterRef: string | null };
 
+// Ticket to issue, kept briefly: a preview and its push batches ask for the same ones.
+const known = new Map<string, { issue: string; at: number }>();
+const KEEP_MS = 10 * 60_000;
+
 const getToken = () => getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
 
 async function client(): Promise<Call> {
@@ -157,23 +161,41 @@ router.post("/push", async (req, res) => {
     const dates = wanted.map(e => e.date).sort();
     const call = await client();
     // Compared again here, so a stale screen cannot send the same time twice.
-    const { rows, remote, sent } = await compare(call, dates[0], dates.at(-1)!);
-    const safe = sendable(rows, sent).filter(l => ids.includes(l.id));
-    const me = await whoName(call);
     const past = new Date(Date.parse(dates[0]) - 90 * 86_400_000).toISOString().slice(0, 10);
-    const history = await call<{ list?: { issue?: string }[] }>("get_time_entries", { from: past, to: dates.at(-1), limit: 500 });
+    const [{ rows, remote, sent }, me, history] = await Promise.all([
+      compare(call, dates[0], dates.at(-1)!),
+      whoName(call),
+      call<{ list?: { issue?: string }[] }>("get_time_entries", { from: past, to: dates.at(-1), limit: 500 }),
+    ]);
+    const safe = sendable(rows, sent).filter(l => ids.includes(l.id));
     const recent = [...remote.map(r => r.issueKey), ...(history.list ?? []).map(e => (e.issue ?? "").split(" ")[0])];
 
     const issues = new Map<string, string | undefined>();
+    const failed = new Map<string, string>();
+    const tickets = [...new Set(safe.map(e => e.ticketId))];
+    for (let i = 0; i < tickets.length; i += 5) {
+      await Promise.all(tickets.slice(i, i + 5).map(async ticket => {
+        const hit = known.get(ticket);
+        if (hit && Date.now() - hit.at < KEEP_MS) return void issues.set(ticket, hit.issue);
+        try {
+          const issue = await findIssue(call, ticket, me, recent);
+          issues.set(ticket, issue);
+          if (issue) known.set(ticket, { issue, at: Date.now() });
+        } catch (err) {
+          failed.set(ticket, err instanceof Error ? err.message : String(err));
+        }
+      }));
+    }
     const plan: { entryId: number; date: string; ticketId: string; hours: number; issue: string }[] = [];
     const notes: string[] = [];
     const skipped = wanted.length - safe.length;
     if (skipped) notes.push(`${skipped} left out: SpunMeter may already hold that time.`);
     const unknown: string[] = [];
     let pushed = 0;
+    let stopped = false;
     const taken = new Set(remote.map(r => r.id));
     for (const e of safe) {
-      if (!issues.has(e.ticketId)) issues.set(e.ticketId, await findIssue(call, e.ticketId, me, recent));
+      if (failed.has(e.ticketId)) continue;
       const issue = issues.get(e.ticketId);
       if (!issue) {
         unknown.push(e.ticketId);
@@ -189,13 +211,15 @@ router.post("/push", async (req, res) => {
       } catch (err) {
         // Stop here: if it did arrive, the next comparison shows it.
         notes.push(`${e.date} ${e.ticketId}: ${err instanceof Error ? err.message : err}. Stopped; refresh before retrying.`);
+        stopped = true;
         break;
       }
     }
+    for (const [ticket, why] of failed) notes.push(`${ticket} not sent: ${why}. Try again.`);
     if (unknown.length) {
       notes.push(`No SpunMeter issue for ${[...new Set(unknown)].join(", ")}: ${unknown.length} ${unknown.length === 1 ? "entry" : "entries"} not sent.`);
     }
-    res.json({ pushed, plan, notes });
+    res.json({ pushed, plan, notes, stopped });
   } catch (err) {
     req.log.error(err);
     fail(res, err);

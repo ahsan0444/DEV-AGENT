@@ -7,10 +7,13 @@ const endpoint = () => process.env.SPUNMETER_URL ?? "https://spunmeter.com/api/m
 
 export type Call = <T = any>(tool: string, args?: Record<string, unknown>) => Promise<T>;
 
-export async function connect(token: string): Promise<Call> {
+const timedOut = (err: unknown) => (err as Error | null)?.name === "TimeoutError";
+const READS = /^(initialize$|notifications\/|get_|search_|whoami$|my_day$)/;
+
+export async function connect(token: string, timeoutMs = 30_000): Promise<Call> {
   let session: string | null = null;
   let id = 0;
-  const post = async (method: string, params: unknown, notify = false) => {
+  const send = async (method: string, params: unknown, notify = false) => {
     const res = await fetch(endpoint(), {
       method: "POST",
       headers: {
@@ -20,7 +23,7 @@ export async function connect(token: string): Promise<Call> {
         ...(session ? { "Mcp-Session-Id": session } : {}),
       },
       body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: ++id }) }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 401) throw new Error("SpunMeter rejected the token");
     if (!res.ok) throw new Error(`SpunMeter answered ${res.status}`);
@@ -33,6 +36,20 @@ export async function connect(token: string): Promise<Call> {
       : JSON.parse(body);
     if (!message || message.error) throw new Error(message?.error?.message ?? "No reply from SpunMeter");
     return message.result;
+  };
+
+  // SpunMeter sometimes stalls. A read is safe to ask again; a write is not.
+  const post = async (method: string, params: any, notify = false) => {
+    const what: string = params?.name ?? method;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await send(method, params, notify);
+      } catch (err) {
+        if (!timedOut(err)) throw err;
+        if (attempt === 1 && READS.test(what)) continue;
+        throw Object.assign(new Error(`SpunMeter did not answer in time (${what})`), { name: "TimeoutError" });
+      }
+    }
   };
 
   await post("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "DevAgent", version: "0.1.0" } });
@@ -107,13 +124,23 @@ export async function logEntry(
   call: Call, e: { issue: string; date: string; minutes: number; note: string }, taken: Set<string>,
 ): Promise<string> {
   const note = e.note.slice(0, 2000);
-  const reply = await call<any>("log_time", { issue: e.issue, date: e.date, duration: `${e.minutes}m`, note });
+  const lookUp = async () => {
+    const { list = [] } = await call<{ list?: Entry[] }>("get_time_entries", { from: e.date, to: e.date, limit: 500 });
+    return list.find(x => !taken.has(x.id) && x.minutes === e.minutes && (x.note ?? "") === note && x.issue?.split(" ")[0] === e.issue)?.id;
+  };
+  let reply: any;
+  try {
+    reply = await call<any>("log_time", { issue: e.issue, date: e.date, duration: `${e.minutes}m`, note });
+  } catch (err) {
+    // No answer doesn't mean not logged: look before calling it a failure.
+    const arrived = timedOut(err) ? await lookUp().catch(() => undefined) : undefined;
+    if (arrived) return arrived;
+    throw err;
+  }
   const id = reply?.id ?? reply?.entry?.id;
   if (id) return String(id);
   try {
-    const { list = [] } = await call<{ list?: Entry[] }>("get_time_entries", { from: e.date, to: e.date, limit: 500 });
-    const found = list.find(x => !taken.has(x.id) && x.minutes === e.minutes && (x.note ?? "") === note && x.issue?.split(" ")[0] === e.issue);
-    return found?.id ?? "sent";
+    return (await lookUp()) ?? "sent";
   } catch {
     return "sent"; // It was logged; only the lookup failed.
   }

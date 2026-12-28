@@ -145,8 +145,24 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
   const send = async (dryRun: boolean, ids: { date: string; id: number }[]) => {
     if (!spun) return dispatch(dryRun, ids);
     setBusy(dryRun ? `Checking ${ids.length} entries with ${name}` : `Sending ${ids.length} entries to ${name}`);
-    const r = await post<{ pushed: number; plan: Planned[]; notes: string[] }>("/api/spunmeter/push", { ids: ids.map(e => e.id), dryRun });
-    return r;
+    type Reply = { pushed: number; plan: Planned[]; notes: string[]; stopped?: boolean };
+    const all = ids.map(e => e.id);
+    if (dryRun) return post<Reply>("/api/spunmeter/push", { ids: all, dryRun });
+    // In batches, so a month is not one request that outlives the window's time limit.
+    const total = { pushed: 0, notes: [] as string[] };
+    for (let i = 0; i < all.length; i += 20) {
+      setBusy(`Sending ${i + 1}–${Math.min(i + 20, all.length)} of ${all.length} to ${name}`);
+      try {
+        const r = await post<Reply>("/api/spunmeter/push", { ids: all.slice(i, i + 20), dryRun });
+        total.pushed += r.pushed;
+        total.notes.push(...r.notes);
+        if (r.stopped) break;
+      } catch (e) {
+        total.notes.push(`${errorText(e)}. Stopped; refresh before retrying.`);
+        break;
+      }
+    }
+    return { ...total, plan: [] as Planned[] };
   };
 
   const preview = () => run("Checking", async () => {
