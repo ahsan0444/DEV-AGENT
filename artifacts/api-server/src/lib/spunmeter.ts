@@ -172,3 +172,46 @@ export async function attendanceAction(token: string, path: string, body: unknow
   const message = (await res.json().catch(() => null) as any)?.message;
   throw new Error(typeof message === "string" ? message : `SpunMeter answered ${res.status}`);
 }
+
+/** The company project new issues go in. */
+const PROJECT = "OA";
+
+/**
+ * Sprint epics are named like "s207 Sprint Bugs". Take the one of the ticket's
+ * Jira sprint, else the newest that isn't finished.
+ */
+export function pickEpic(epics: { key: string; title: string; status?: string }[], sprint: string, isBug: boolean): string | undefined {
+  const named = epics
+    .map(e => ({ ...e, n: e.title.match(new RegExp(`^s(\\d+) Sprint ${isBug ? "Bugs" : "Tasks"}`, "i"))?.[1] }))
+    .filter(e => e.n)
+    .sort((a, b) => Number(b.n) - Number(a.n));
+  const wanted = sprint.match(/\d+/)?.[0];
+  return (named.find(e => e.n === wanted) ?? named.find(e => e.status !== "Done"))?.key;
+}
+
+export async function findEpic(call: Call, sprint: string, isBug: boolean) {
+  const reply = await call<{ issues?: { key: string; title: string; status?: string }[] }>("search_issues", {
+    query: `project = ${PROJECT} AND type = Epic AND text ~ "Sprint ${isBug ? "Bugs" : "Tasks"}" ORDER BY created DESC`,
+    status: "any", limit: 100,
+  });
+  return pickEpic(reply.issues ?? [], sprint, isBug);
+}
+
+export async function createIssue(
+  call: Call, issue: { ticket: string; title: string; type: string; parent?: string; mine: boolean },
+): Promise<string> {
+  try {
+    const reply = await call<{ key?: string }>("create_issue", {
+      project: PROJECT, title: issue.title.slice(0, 300), type: issue.type,
+      ...(issue.parent ? { parent: issue.parent } : {}),
+      ...(issue.mine ? { assignee: "me" } : {}),
+    });
+    if (!reply?.key) throw new Error("SpunMeter did not say which issue it created");
+    return reply.key;
+  } catch (err) {
+    // No answer doesn't mean not created: look before anyone tries again.
+    const arrived = timedOut(err) ? await findIssue(call, issue.ticket, "", []).catch(() => undefined) : undefined;
+    if (arrived) return arrived;
+    throw err;
+  }
+}

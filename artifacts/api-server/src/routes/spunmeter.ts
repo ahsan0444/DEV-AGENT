@@ -5,9 +5,10 @@ import { db, timeEntriesTable } from "@workspace/db";
 import { and, eq, gte, lte, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
+import { jiraTicket } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import {
-  attendanceAction, connect, findIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+  attendanceAction, connect, createIssue, findEpic, findIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
 
 const router = Router();
@@ -186,22 +187,34 @@ router.post("/push", async (req, res) => {
         }
       }));
     }
-    const plan: { entryId: number; date: string; ticketId: string; hours: number; issue: string }[] = [];
+    const plan: { entryId: number; date: string; ticketId: string; hours: number; issue: string; todo: "existing" | "new" }[] = [];
     const notes: string[] = [];
+    // A ticket with no issue gets one. A preview only says which.
+    const fresh = new Set<string>();
+    for (const ticket of tickets) {
+      if (issues.get(ticket) || failed.has(ticket)) continue;
+      try {
+        const jira = await jiraTicket(ticket);
+        fresh.add(ticket);
+        if (dryRun) continue;
+        const parent = await findEpic(call, jira.sprint, jira.isBug);
+        const issue = await createIssue(call, { ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine });
+        issues.set(ticket, issue);
+        known.set(ticket, { issue, at: Date.now() });
+        notes.push(`Created ${issue} for ${ticket}${parent ? "" : " (no sprint epic found)"}`);
+      } catch (err) {
+        failed.set(ticket, `no issue, and one could not be created (${err instanceof Error ? err.message : err})`);
+      }
+    }
     const skipped = wanted.length - safe.length;
     if (skipped) notes.push(`${skipped} left out: SpunMeter may already hold that time.`);
-    const unknown: string[] = [];
     let pushed = 0;
     let stopped = false;
     const taken = new Set(remote.map(r => r.id));
     for (const e of safe) {
       if (failed.has(e.ticketId)) continue;
-      const issue = issues.get(e.ticketId);
-      if (!issue) {
-        unknown.push(e.ticketId);
-        continue;
-      }
-      plan.push({ entryId: e.id, date: e.date, ticketId: e.ticketId, hours: e.durationHours, issue });
+      const issue = issues.get(e.ticketId) ?? "";
+      plan.push({ entryId: e.id, date: e.date, ticketId: e.ticketId, hours: e.durationHours, issue, todo: fresh.has(e.ticketId) ? "new" : "existing" });
       if (dryRun) continue;
       try {
         const ref = await logEntry(call, { issue, date: e.date, minutes: minutesOf(e.durationHours), note: e.description }, taken);
@@ -215,10 +228,7 @@ router.post("/push", async (req, res) => {
         break;
       }
     }
-    for (const [ticket, why] of failed) notes.push(`${ticket} not sent: ${why}. Try again.`);
-    if (unknown.length) {
-      notes.push(`No SpunMeter issue for ${[...new Set(unknown)].join(", ")}: ${unknown.length} ${unknown.length === 1 ? "entry" : "entries"} not sent.`);
-    }
+    for (const [ticket, why] of failed) notes.push(`${ticket} not sent: ${why}.`);
     res.json({ pushed, plan, notes, stopped });
   } catch (err) {
     req.log.error(err);

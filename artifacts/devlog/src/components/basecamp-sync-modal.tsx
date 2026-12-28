@@ -284,7 +284,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
             <div className="space-y-2 text-sm">
               <p className="font-medium">
                 {plan.length} {plan.length === 1 ? "entry" : "entries"} ready.
-                {todoCount("new").length > 0 && ` New to-dos will be created for ${[...new Set(todoCount("new").map(p => p.ticketId))].join(", ")}.`}
+                {todoCount("new").length > 0 && ` New ${spun ? "issues" : "to-dos"} will be created for ${[...new Set(todoCount("new").map(p => p.ticketId))].join(", ")}.`}
                 {todoCount("logged").length > 0 && ` ${todoCount("logged").length} already there will only be linked.`}
               </p>
               <ul className="divide-y divide-border rounded-lg border border-border bg-card text-xs">

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -139,4 +139,31 @@ test("matches each reply to its own call when several run at once", async () => 
   } finally {
     server.close();
   }
+});
+
+test("files a new issue under the matching sprint epic", () => {
+  const epics = [
+    { key: "OA-1", title: "s206 Sprint Bugs", status: "Done" },
+    { key: "OA-2", title: "s207 Sprint Bugs", status: "In Progress" },
+    { key: "OA-3", title: "s207 Sprint Tasks", status: "In Progress" },
+    { key: "OA-4", title: "s208 Sprint Bugs", status: "To Do" },
+  ];
+  assert.equal(pickEpic(epics, "Sprint 207", true), "OA-2");
+  assert.equal(pickEpic(epics, "", false), "OA-3");
+  assert.equal(pickEpic(epics, "", true), "OA-4");
+  assert.equal(pickEpic([], "Sprint 207", true), undefined);
+});
+
+test("a timed-out issue creation is looked up, not repeated", async () => {
+  const slow = Object.assign(new Error("slow"), { name: "TimeoutError" });
+  const title = "https://x/browse/AA-1 - t";
+  let creates = 0;
+  const answering = (issues: unknown[]) => (async (tool: string) => {
+    if (tool === "create_issue") { creates++; throw slow; }
+    return { issues };
+  }) as any;
+  const wanted = { ticket: "AA-1", title, type: "Bug", mine: true };
+  assert.equal(await createIssue(answering([{ key: "OA-9", title }]), wanted), "OA-9");
+  await assert.rejects(createIssue(answering([]), wanted), /slow/);
+  assert.equal(creates, 2);
 });
