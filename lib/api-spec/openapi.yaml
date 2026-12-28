@@ -565,6 +565,11 @@ components:
         basecampTimeEntryId:
           type: string
           nullable: true
+        spunmeterSynced:
+          type: boolean
+        spunmeterWarning:
+          type: string
+          description: Set on an update that SpunMeter did not fully take
         createdAt:
           type: string
       required:

@@ -10,6 +10,8 @@
  * never sends without an explicit action, and keeps warnings visible rather
  * than collapsed.
  */
+import { useQueryClient } from "@tanstack/react-query";
+import { useSpunmeter } from "@/hooks/use-spunmeter";
 import { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -22,8 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import {
   Send, CheckCircle, XCircle, AlertCircle, Loader2,
   Mail, DatabaseZap, RefreshCw,
-  Sparkles, User, Users,
-} from "lucide-react";
+  Sparkles, User, Users, Clock } from "lucide-react";
 import type { TimeEntry, SubmitDayInput, SubmitDayResult } from "@workspace/api-client-react/src/generated/api.schemas";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -64,6 +65,10 @@ export function SubmitDayModal({
 }: SubmitDayModalProps) {
   const [sendEmail, setSendEmail] = useState(true);
   const [pushToBasecamp, setPushToBasecamp] = useState(true);
+  const spunmeter = useSpunmeter().data?.configured;
+  const queryClient = useQueryClient();
+  const [pushToSpunmeter, setPushToSpunmeter] = useState(true);
+  const [spunResult, setSpunResult] = useState<{ pushed: number; notes: string[] } | null>(null);
   const [phase, setPhase] = useState<Phase>("confirm");
 
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
@@ -96,6 +101,7 @@ export function SubmitDayModal({
     if (!isOpen) return;
     setPhase("confirm");
     setSendEmail(true);
+    setSpunResult(null);
     setPreviewState("idle");
     setEmailPreview(null);
     setAttemptCount(0);
@@ -156,7 +162,8 @@ export function SubmitDayModal({
   // Auto-close after success — "success" must not require an email that was never asked to send.
   const allGood = !!submitResult && (
     (!sendEmail || (submitResult.emailSent && !submitResult.emailError)) &&
-    (!submitResult.basecampErrors || submitResult.basecampErrors.length === 0)
+    (!submitResult.basecampErrors || submitResult.basecampErrors.length === 0) &&
+    !(spunmeter && pushToSpunmeter && (!spunResult || spunResult.notes.length))
   );
   useEffect(() => {
     if (phase !== "results" || !allGood) return;
@@ -173,6 +180,19 @@ export function SubmitDayModal({
   // usePreviewContent: false when dispatching without email, or explicitly without the (failed) preview.
   const dispatchNow = (usePreviewContent: boolean) => {
     setPhase("dispatching");
+    setSpunResult(null);
+    const ids = entries.filter(e => !e.spunmeterSynced).map(e => e.id);
+    if (spunmeter && pushToSpunmeter) {
+      // The server compares with SpunMeter first, so nothing is logged twice.
+      (ids.length ? fetch("/api/spunmeter/push", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids }),
+      }).then(async r => {
+        const body = await r.json().catch(() => ({}));
+        return r.ok ? body : { pushed: 0, notes: [body.error ?? `Request failed (${r.status})`] };
+      }) : Promise.resolve({ pushed: 0, notes: [] }))
+        .catch(e => ({ pushed: 0, notes: [(e as Error).message] }))
+        .then(result => { setSpunResult(result); queryClient.invalidateQueries({ queryKey: ["/api/entries"] }); });
+    }
     onSubmit({
       date,
       sendEmail,
@@ -185,7 +205,9 @@ export function SubmitDayModal({
     });
   };
 
+  const spunWaiting = !!spunmeter && pushToSpunmeter && !spunResult;
   const hasErrors = submitResult && (
+    !!spunResult?.notes.length ||
     submitResult.emailError ||
     (submitResult.basecampErrors && submitResult.basecampErrors.length > 0)
   );
@@ -240,7 +262,7 @@ export function SubmitDayModal({
                           <span className="font-mono font-semibold text-primary shrink-0">{e.ticketId}</span>
                           <span className="text-foreground/80 truncate flex-1">{e.description}</span>
                           {e.basecampSynced && (
-                            <Badge variant="outline" className="text-[9px] px-1 h-4 border-green-500/30 text-green-500 dark:text-green-400 shrink-0">Synced</Badge>
+                            <Badge variant="outline" className="text-[9px] px-1 h-4 border-green-500/30 text-green-500 dark:text-green-400 shrink-0">In Basecamp</Badge>
                           )}
                         </div>
                       ))}
@@ -298,6 +320,14 @@ export function SubmitDayModal({
                       </span>
                     )}
                   </div>
+                  {spunmeter && (
+                    <div className="flex items-center space-x-3">
+                      <Checkbox id="spunmeter" checked={pushToSpunmeter} onCheckedChange={(c) => setPushToSpunmeter(c as boolean)} />
+                      <Label htmlFor="spunmeter" className="text-sm cursor-pointer flex items-center gap-2">
+                        <Clock className="w-3.5 h-3.5 text-muted-foreground" /> Log to SpunMeter
+                      </Label>
+                    </div>
+                  )}
                 </div>
 
                 {/* Email preview — inline, part of the same review, not a separate phase */}
@@ -436,6 +466,7 @@ export function SubmitDayModal({
               <div className="space-y-3 px-2">
                 {sendEmail && <DispatchStep icon={<Mail className="w-4 h-4" />} label="Sending email" state="running" />}
                 {pushToBasecamp && <DispatchStep icon={<DatabaseZap className="w-4 h-4" />} label="Syncing to Basecamp" state="running" />}
+                {spunmeter && pushToSpunmeter && <DispatchStep icon={<Clock className="w-4 h-4" />} label="Logging to SpunMeter" state="running" />}
               </div>
             </motion.div>
           )}
@@ -485,6 +516,18 @@ export function SubmitDayModal({
                         ))}
                       </div>
                     )}
+                  </>
+                )}
+                {spunmeter && pushToSpunmeter && (
+                  <>
+                    <ResultRow
+                      icon={<Clock className="w-3.5 h-3.5" />}
+                      label={spunWaiting ? "Still logging to SpunMeter…" : `${spunResult!.pushed} ${spunResult!.pushed === 1 ? "entry" : "entries"} logged in SpunMeter`}
+                      state={spunResult && !spunResult.notes.length ? "ok" : "warn"}
+                    />
+                    <div className="ml-6 space-y-1">
+                      {spunResult?.notes.map(n => <p key={n} className="text-[11px] text-amber-600 dark:text-amber-400/80">{n}</p>)}
+                    </div>
                   </>
                 )}
               </div>

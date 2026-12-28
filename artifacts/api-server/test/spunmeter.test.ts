@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { connect, listEntries, pickIssue, remoteRow, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -56,4 +56,31 @@ test("only time that cannot double-log is sendable", () => {
   // CC-3: one of two already sent, so the other fits. DD-4: 2h here, 1.5h there, neither sent: could double-log.
   assert.deepEqual(sendable(rows, l => l.id === 3).map(l => l.id), [1, 4]);
   assert.equal(minutesOf(0.42), 25);
+});
+
+test("finds the id of what it logged, and treats a hand-removed entry as deleted", async () => {
+  const theirs = { id: "old", date: "2026-12-01", minutes: 30, note: "n", issue: "OA-1 x" };
+  const call = (async (tool: string) => {
+    if (tool === "get_time_entries") return { list: [theirs, { ...theirs, id: "new" }] };
+    if (tool === "delete_time_entry") throw new Error("Time entry not found");
+    return "Logged."; // no id in the reply
+  }) as any;
+  assert.equal(await logEntry(call, { issue: "OA-1", date: "2026-12-01", minutes: 30, note: "n" }, new Set(["old"])), "new");
+  await removeEntry(call, "gone");
+  await assert.rejects(removeEntry((async () => { throw new Error("SpunMeter answered 500"); }) as any, "x"), /500/);
+});
+
+test("passes on why SpunMeter refused a check-in", async () => {
+  const server = http.createServer((req, res) => {
+    assert.equal(req.url, "/api/attendance/check-in");
+    assert.equal(req.headers["x-org"], "jintech");
+    res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ message: "Location is required" }));
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}/api/mcp`;
+  try {
+    await assert.rejects(attendanceAction("t", "/attendance/check-in", { mode: "office" }), /Location is required/);
+  } finally {
+    server.close();
+  }
 });

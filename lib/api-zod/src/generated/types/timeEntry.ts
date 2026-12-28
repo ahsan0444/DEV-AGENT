@@ -20,5 +20,8 @@ export interface TimeEntry {
   durationHours: number;
   basecampSynced: boolean;
   basecampTimeEntryId?: string | null;
+  spunmeterSynced?: boolean;
+  /** Set on an update that SpunMeter did not fully take */
+  spunmeterWarning?: string;
   createdAt: string;
 }

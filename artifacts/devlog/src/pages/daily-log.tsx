@@ -49,6 +49,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useSpunmeter } from "@/hooks/use-spunmeter";
 import { BasecampSyncModal } from "@/components/basecamp-sync-modal";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
@@ -177,6 +178,7 @@ interface SortableEntryCardProps {
 }
 
 function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: SortableEntryCardProps) {
+  const spunmeter = useSpunmeter().data?.configured;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id.toString(),
   });
@@ -261,10 +263,12 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
         <p className="text-sm text-foreground/90 leading-relaxed line-clamp-2 mb-3">{entry.description}</p>
 
         <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${entry.basecampSynced ? "bg-emerald-500" : "bg-amber-500"}`} />
-            {entry.basecampSynced ? "Synced" : "Not synced"}
-          </span>
+          {[["Basecamp", entry.basecampSynced], ...(spunmeter ? [["SpunMeter", entry.spunmeterSynced]] : [])].map(([name, done]) => (
+            <span key={String(name)} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${done ? "bg-emerald-500" : "bg-amber-500"}`} />
+              {done ? `In ${name}` : `Not in ${name}`}
+            </span>
+          ))}
         </div>
       </div>
     </div>
@@ -510,7 +514,7 @@ export default function DailyLog() {
     const entry = localEntries.find(e => e.id === id);
     try {
       await deleteEntry(id);
-      if (entry && !entry.basecampSynced) {
+      if (entry && !entry.basecampSynced && !entry.spunmeterSynced) {
         toast({
           title: "Entry deleted",
           action: (
@@ -534,7 +538,7 @@ export default function DailyLog() {
           ),
         });
       } else if (entry) {
-        toast({ title: "Entry deleted", description: "Already synced to Basecamp — not restorable here." });
+        toast({ title: "Entry deleted", description: "Already logged elsewhere, so it can't be restored here." });
       }
     } catch {
       // deleteEntry's own onError toast already reported the failure.
@@ -1098,6 +1102,7 @@ export default function DailyLog() {
             <AlertDialogDescription>
               {pendingDelete && `${pendingDelete.startTime}–${pendingDelete.endTime} ${pendingDelete.ticketId}`}
               {pendingDelete?.basecampSynced && ". Its Basecamp time entry is deleted too."}
+              {pendingDelete?.spunmeterSynced && ". Its SpunMeter time entry is deleted too."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

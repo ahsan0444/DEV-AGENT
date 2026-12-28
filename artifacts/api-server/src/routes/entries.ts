@@ -26,6 +26,7 @@ import { eq, gte, lte, and, inArray, desc } from "drizzle-orm";
 import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
+import { resync } from "./spunmeter";
 import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -292,6 +293,7 @@ router.get("/", async (req, res) => {
       durationHours: r.durationHours,
       basecampSynced: r.basecampSynced,
       basecampTimeEntryId: r.basecampTimeEntryId,
+      spunmeterSynced: !!r.spunmeterRef,
       createdAt: r.createdAt?.toISOString(),
     })));
   } catch (err) {
@@ -420,9 +422,14 @@ router.put("/:id", async (req, res) => {
       updates.basecampTimeEntryId = null;
     }
 
+    const spunmeter = await resync(existing[0], { ...existing[0], ...updates });
+    updates.spunmeterRef = spunmeter.ref;
+
     const [row] = await db.update(timeEntriesTable).set(updates).where(eq(timeEntriesTable.id, id)).returning();
     res.json({
       ...row,
+      spunmeterSynced: !!row.spunmeterRef,
+      ...(spunmeter.warning && { spunmeterWarning: spunmeter.warning }),
       createdAt: row.createdAt?.toISOString(),
       ...(basecampCleanupFailed && {
         basecampWarning: "Saved locally, but couldn't remove the old Basecamp entry — it won't auto-update until that's resolved (check the Basecamp Sync panel).",
@@ -461,6 +468,12 @@ router.delete("/:id", async (req, res) => {
         // Don't block local delete if Basecamp delete fails (entry may have been
         // manually removed from Basecamp already, or Basecamp API is down)
       }
+    }
+
+    // Kept here if SpunMeter still holds it, so hours never stay there unnoticed.
+    const spunmeter = await resync(entry, null);
+    if (spunmeter.ref && spunmeter.ref !== "marked" && spunmeter.ref !== "sent") {
+      return res.status(502).json({ error: spunmeter.warning ?? "Couldn't remove it from SpunMeter" });
     }
 
     await db.delete(timeEntriesTable).where(eq(timeEntriesTable.id, id));

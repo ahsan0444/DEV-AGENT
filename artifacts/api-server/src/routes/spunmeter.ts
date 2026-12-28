@@ -6,7 +6,9 @@ import { and, eq, gte, lte, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
-import { connect, findIssue, listEntries, minutesOf, sendable, type Call } from "../lib/spunmeter";
+import {
+  attendanceAction, connect, findIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+} from "../lib/spunmeter";
 
 const router = Router();
 /** Set by "Mark as logged"; any other value is a time entry SpunMeter holds. */
@@ -14,10 +16,46 @@ const MARKED = "marked";
 
 type Row = LocalRow & { spunmeterRef: string | null };
 
+const getToken = () => getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
+
 async function client(): Promise<Call> {
-  const token = await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
+  const token = await getToken();
   if (!token) throw new Error("SpunMeter credentials not configured");
   return connect(token);
+}
+
+/**
+ * Carries an edit or delete of a sent entry over to SpunMeter. There is no
+ * update call, so an edit removes the old time entry and logs a new one.
+ * Returns the ref the local row should keep.
+ */
+export async function resync(before: Row, after: Row | null): Promise<{ ref: string | null; warning?: string }> {
+  const same = !!after && before.date === after.date && before.ticketId === after.ticketId &&
+    before.description === after.description && minutesOf(before.durationHours) === minutesOf(after.durationHours);
+  const ref = before.spunmeterRef;
+  if (same) return { ref };
+  if (!isOurs(ref)) {
+    // A hand mark no longer vouches for changed values.
+    return ref === "sent"
+      ? { ref, warning: "SpunMeter still has the old values; check it there." }
+      : { ref: null };
+  }
+  let call: Call;
+  try {
+    call = await client();
+    await removeEntry(call, ref);
+  } catch (err) {
+    return { ref, warning: `SpunMeter was not updated: ${err instanceof Error ? err.message : err}` };
+  }
+  if (!after) return { ref: null };
+  try {
+    const issue = await findIssue(call, after.ticketId, await whoName(call), []);
+    if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
+    const entry = { issue, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
+    return { ref: await logEntry(call, entry, new Set()) };
+  } catch (err) {
+    return { ref: null, warning: `Removed from SpunMeter but not logged again (${err instanceof Error ? err.message : err}). Push it from Sync with SpunMeter.` };
+  }
 }
 
 async function compare(call: Call, from: string, to: string) {
@@ -67,6 +105,41 @@ router.post("/mark", async (req, res) => {
   res.json({ ok: true });
 });
 
+// Today's check-in state, and the buttons that change it.
+router.get("/attendance", async (req, res) => {
+  if (!(await getToken())) return res.json({ configured: false });
+  try {
+    const day = await (await client())<{ attendance?: Record<string, string> }>("my_day");
+    res.json({ configured: true, ...day.attendance });
+  } catch (err) {
+    req.log.warn(err);
+    res.json({ configured: true, error: err instanceof Error ? err.message : "SpunMeter request failed" });
+  }
+});
+
+const ACTIONS = {
+  "check-in-office": ["/attendance/check-in", { mode: "office", platform: "desktop" }],
+  "check-in-wfh": ["/attendance/check-in", { mode: "wfh", platform: "desktop" }],
+  "check-out": ["/attendance/check-out", { platform: "desktop" }],
+  "break-start": ["/attendance/break/start", {}],
+  "break-end": ["/attendance/break/end", {}],
+} as const;
+
+router.post("/attendance", async (req, res) => {
+  const parsed = z.object({ action: z.enum(Object.keys(ACTIONS) as [keyof typeof ACTIONS]) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  try {
+    const token = await getToken();
+    if (!token) throw new Error("SpunMeter credentials not configured");
+    const [path, body] = ACTIONS[parsed.data.action];
+    await attendanceAction(token, path, body);
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
 let pushing = false;
 
 router.post("/push", async (req, res) => {
@@ -86,7 +159,7 @@ router.post("/push", async (req, res) => {
     // Compared again here, so a stale screen cannot send the same time twice.
     const { rows, remote, sent } = await compare(call, dates[0], dates.at(-1)!);
     const safe = sendable(rows, sent).filter(l => ids.includes(l.id));
-    const me = String((await call<{ you: string }>("whoami")).you).split(" <")[0];
+    const me = await whoName(call);
     const past = new Date(Date.parse(dates[0]) - 90 * 86_400_000).toISOString().slice(0, 10);
     const history = await call<{ list?: { issue?: string }[] }>("get_time_entries", { from: past, to: dates.at(-1), limit: 500 });
     const recent = [...remote.map(r => r.issueKey), ...(history.list ?? []).map(e => (e.issue ?? "").split(" ")[0])];
@@ -98,6 +171,7 @@ router.post("/push", async (req, res) => {
     if (skipped) notes.push(`${skipped} left out: SpunMeter may already hold that time.`);
     const unknown: string[] = [];
     let pushed = 0;
+    const taken = new Set(remote.map(r => r.id));
     for (const e of safe) {
       if (!issues.has(e.ticketId)) issues.set(e.ticketId, await findIssue(call, e.ticketId, me, recent));
       const issue = issues.get(e.ticketId);
@@ -108,12 +182,9 @@ router.post("/push", async (req, res) => {
       plan.push({ entryId: e.id, date: e.date, ticketId: e.ticketId, hours: e.durationHours, issue });
       if (dryRun) continue;
       try {
-        const reply = await call<any>("log_time", {
-          issue, date: e.date, duration: `${minutesOf(e.durationHours)}m`, note: e.description.slice(0, 2000),
-        });
-        await db.update(timeEntriesTable)
-          .set({ spunmeterRef: String(reply?.id ?? reply?.entry?.id ?? "sent") })
-          .where(eq(timeEntriesTable.id, e.id));
+        const ref = await logEntry(call, { issue, date: e.date, minutes: minutesOf(e.durationHours), note: e.description }, taken);
+        taken.add(ref);
+        await db.update(timeEntriesTable).set({ spunmeterRef: ref }).where(eq(timeEntriesTable.id, e.id));
         pushed++;
       } catch (err) {
         // Stop here: if it did arrive, the next comparison shows it.

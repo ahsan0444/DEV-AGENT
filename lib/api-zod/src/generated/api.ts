@@ -31,6 +31,11 @@ export const ListEntriesResponseItem = zod.object({
   durationHours: zod.number(),
   basecampSynced: zod.boolean(),
   basecampTimeEntryId: zod.string().nullish(),
+  spunmeterSynced: zod.boolean().optional(),
+  spunmeterWarning: zod
+    .string()
+    .optional()
+    .describe("Set on an update that SpunMeter did not fully take"),
   createdAt: zod.string(),
 });
 export const ListEntriesResponse = zod.array(ListEntriesResponseItem);
@@ -75,6 +80,11 @@ export const UpdateEntryResponse = zod.object({
   durationHours: zod.number(),
   basecampSynced: zod.boolean(),
   basecampTimeEntryId: zod.string().nullish(),
+  spunmeterSynced: zod.boolean().optional(),
+  spunmeterWarning: zod
+    .string()
+    .optional()
+    .describe("Set on an update that SpunMeter did not fully take"),
   createdAt: zod.string(),
 });
 
@@ -239,6 +249,11 @@ export const BasecampCompareResponse = zod.object({
           durationHours: zod.number(),
           basecampSynced: zod.boolean(),
           basecampTimeEntryId: zod.string().nullish(),
+          spunmeterSynced: zod.boolean().optional(),
+          spunmeterWarning: zod
+            .string()
+            .optional()
+            .describe("Set on an update that SpunMeter did not fully take"),
           createdAt: zod.string(),
         }),
       ),
@@ -520,7 +535,9 @@ export const GetServicesStatusResponse = zod.object({
     zod.object({
       id: zod
         .string()
-        .describe("Service identifier (gmail, jira, basecamp, groq)"),
+        .describe(
+          "Service identifier (gmail, jira, basecamp, spunmeter, groq)",
+        ),
       configured: zod
         .boolean()
         .describe("Whether all required credentials are present"),

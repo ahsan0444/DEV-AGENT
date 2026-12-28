@@ -8,7 +8,7 @@
 import type { ServiceStatusFields } from "./serviceStatusFields";
 
 export interface ServiceStatus {
-  /** Service identifier (gmail, jira, basecamp, groq) */
+  /** Service identifier (gmail, jira, basecamp, spunmeter, groq) */
   id: string;
   /** Whether all required credentials are present */
   configured: boolean;

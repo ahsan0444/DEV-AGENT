@@ -55,10 +55,12 @@ export function useEntriesHooks(date: string) {
   // Update Entry Mutation
   const updateMutation = useUpdateEntry({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
         queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
-        toast({ title: "Entry updated", description: "Changes saved." });
+        toast(saved.spunmeterWarning
+          ? { title: "Saved here only", description: saved.spunmeterWarning, variant: "destructive" }
+          : { title: "Entry updated", description: "Changes saved." });
       },
       onError: (err: any) => {
         toast({ title: "Error", description: err.message || "Failed to update entry", variant: "destructive" });

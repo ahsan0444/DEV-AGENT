@@ -9,6 +9,7 @@
  *   - On small screens: sidebar hidden, accessible via hamburger menu
  */
 
+import { Attendance } from "@/components/attendance";
 import { useState, useEffect, Fragment } from "react";
 import { Link, useLocation } from "wouter";
 import { useTheme } from "next-themes";
@@ -36,7 +37,7 @@ const NAV_ITEMS = [
 ];
 
 // Groq is an optional AI feature — not having it configured isn't a problem worth surfacing.
-const OPTIONAL_SERVICES = new Set(["groq"]);
+const OPTIONAL_SERVICES = new Set(["groq", "spunmeter"]);
 
 /** DevAgent brand icon — the ">_" terminal prompt in SVG */
 function DevAgentIcon({ className }: { className?: string }) {
@@ -396,6 +397,7 @@ export function Layout({ children }: LayoutProps) {
             </span>
             <kbd className="hidden lg:inline px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px]">{MOD}K</kbd>
           </button>
+          <Attendance />
           <ThemeToggle />
           <HealthChip onNavigate={() => setMobileOpen(false)} />
         </div>

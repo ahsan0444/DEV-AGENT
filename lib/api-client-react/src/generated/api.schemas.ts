@@ -23,6 +23,9 @@ export interface TimeEntry {
   durationHours: number;
   basecampSynced: boolean;
   basecampTimeEntryId?: string | null;
+  spunmeterSynced?: boolean;
+  /** Set on an update that SpunMeter did not fully take */
+  spunmeterWarning?: string;
   createdAt: string;
 }
 
@@ -225,7 +228,7 @@ export interface AnalyticsResult {
 export type ServiceStatusFields = { [key: string]: string };
 
 export interface ServiceStatus {
-  /** Service identifier (gmail, jira, basecamp, groq) */
+  /** Service identifier (gmail, jira, basecamp, spunmeter, groq) */
   id: string;
   /** Whether all required credentials are present */
   configured: boolean;

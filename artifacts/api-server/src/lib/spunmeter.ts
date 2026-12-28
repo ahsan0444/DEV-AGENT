@@ -98,3 +98,49 @@ export function sendable(rows: SyncRow[], sent: (l: LocalRow) => boolean): Local
 }
 
 export const minutesOf = (hours: number) => Math.max(1, Math.round(hours * 60));
+
+/** A ref that names a time entry this app can delete. */
+export const isOurs = (ref: string | null | undefined): ref is string => !!ref && ref !== "marked" && ref !== "sent";
+
+/** Logs one entry and returns its id, looking it up if the reply doesn't carry one. */
+export async function logEntry(
+  call: Call, e: { issue: string; date: string; minutes: number; note: string }, taken: Set<string>,
+): Promise<string> {
+  const note = e.note.slice(0, 2000);
+  const reply = await call<any>("log_time", { issue: e.issue, date: e.date, duration: `${e.minutes}m`, note });
+  const id = reply?.id ?? reply?.entry?.id;
+  if (id) return String(id);
+  try {
+    const { list = [] } = await call<{ list?: Entry[] }>("get_time_entries", { from: e.date, to: e.date, limit: 500 });
+    const found = list.find(x => !taken.has(x.id) && x.minutes === e.minutes && (x.note ?? "") === note && x.issue?.split(" ")[0] === e.issue);
+    return found?.id ?? "sent";
+  } catch {
+    return "sent"; // It was logged; only the lookup failed.
+  }
+}
+
+/** Deletes a time entry. One already removed by hand counts as deleted. */
+export async function removeEntry(call: Call, id: string): Promise<void> {
+  try {
+    await call("delete_time_entry", { id, confirm: true });
+  } catch (err) {
+    if (!/not found|no such/i.test(err instanceof Error ? err.message : "")) throw err;
+  }
+}
+
+export async function whoName(call: Call) {
+  return String((await call<{ you: string }>("whoami")).you).split(" <")[0];
+}
+
+/** Attendance can only be changed through the REST API; the MCP tools just read it. */
+export async function attendanceAction(token: string, path: string, body: unknown) {
+  const res = await fetch(endpoint().replace(/\/mcp$/, "") + path, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "x-org": "jintech", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.ok) return;
+  const message = (await res.json().catch(() => null) as any)?.message;
+  throw new Error(typeof message === "string" ? message : `SpunMeter answered ${res.status}`);
+}
