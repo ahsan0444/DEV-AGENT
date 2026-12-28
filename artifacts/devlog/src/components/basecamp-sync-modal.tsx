@@ -144,7 +144,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
 
   const send = async (dryRun: boolean, ids: { date: string; id: number }[]) => {
     if (!spun) return dispatch(dryRun, ids);
-    setBusy(dryRun ? "Checking" : "Pushing");
+    setBusy(dryRun ? `Checking ${ids.length} entries with ${name}` : `Sending ${ids.length} entries to ${name}`);
     const r = await post<{ pushed: number; plan: Planned[]; notes: string[] }>("/api/spunmeter/push", { ids: ids.map(e => e.id), dryRun });
     return r;
   };
@@ -191,6 +191,8 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
     : range === "week" ? `${format(parseISO(data.fromDate), "d MMM")} – ${format(parseISO(data.toDate), "d MMM yyyy")}`
     : format(parseISO(data.fromDate), "EEE d MMM yyyy");
   const notConfigured = /credentials not configured/i.test(errorText(error));
+  // Reading the other side and writing to it both take seconds: say so where people look.
+  const working = busy ?? (isFetching ? `Reading ${name}` : null);
   const todoCount = (todo: Planned["todo"]) => plan?.filter(p => p.todo === todo) ?? [];
 
   return (
@@ -234,6 +236,13 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
               </div>
             ))}
           </dl>
+        )}
+
+        {working && (
+          <div role="status" className="shrink-0 flex items-center gap-3 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2.5 text-sm font-medium">
+            <Loader2 aria-hidden className="w-5 h-5 shrink-0 animate-spin text-primary" />
+            {working}…
+          </div>
         )}
 
         <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3">
@@ -328,7 +337,6 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
               {showSynced ? "Hide" : "Show"} {rows.filter(r => r.status === "synced").length} in sync
             </button>
           )}
-          {busy && <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" />{busy}</span>}
           <Button variant="outline" size="sm" className="ml-auto bg-transparent" disabled={!!busy} onClick={plan ? () => setPlan(null) : onClose}>
             {plan ? "Back" : "Close"}
           </Button>
