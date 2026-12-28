@@ -980,7 +980,7 @@ components:
       properties:
         id:
           type: string
-          description: Service identifier (gmail, jira, basecamp, groq)
+          description: Service identifier (gmail, jira, basecamp, spunmeter, groq)
         configured:
           type: boolean
           description: Whether all required credentials are present

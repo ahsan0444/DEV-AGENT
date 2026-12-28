@@ -53,6 +53,13 @@ const SERVICE_META: Record<string, { label: string; icon: React.ReactNode; color
     color: "text-green-500 dark:text-green-400",
     description: "Logs your time entries and creates todos in sprint lists",
   },
+  spunmeter: {
+    label: "SpunMeter",
+    icon: <Clock className="w-4 h-4" />,
+    color: "text-primary",
+    description: "Logs your time entries against SpunMeter issues",
+    optional: true,
+  },
   groq: {
     label: "Groq AI",
     icon: <Zap className="w-5 h-5" />,

@@ -22,6 +22,7 @@ import nodemailer from "nodemailer";
 import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
 import { getCredential, setCredential } from "../lib/credentials.js";
+import { connect } from "../lib/spunmeter";
 
 const router = Router();
 
@@ -254,12 +255,26 @@ async function probeGroq(overrides?: Record<string, string>): Promise<{ success:
   }
 }
 
-type ServiceId = "gmail" | "jira" | "basecamp" | "groq";
+async function probeSpunmeter(overrides?: Record<string, string>): Promise<{ success: boolean; message: string }> {
+  try {
+    const token = overrides?.apiToken ?? await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
+    if (!token) return { success: false, message: "Token not configured" };
+    const me = await (await connect(token))<{ you: string; access: string }>("whoami");
+    return /write/i.test(me.access)
+      ? { success: true, message: `Connected as ${me.you.split(" <")[0]}` }
+      : { success: false, message: "This token is read-only. Create one with write access." };
+  } catch (err: any) {
+    return { success: false, message: err?.message || "SpunMeter error" };
+  }
+}
+
+type ServiceId = "gmail" | "jira" | "basecamp" | "spunmeter" | "groq";
 
 const probeMap: Record<ServiceId, (overrides?: Record<string, string>) => Promise<{ success: boolean; message: string }>> = {
   gmail: probeGmail,
   jira: probeJira,
   basecamp: probeBasecamp,
+  spunmeter: probeSpunmeter,
   groq: probeGroq,
 };
 
@@ -284,6 +299,7 @@ async function getServiceDisplayFields(id: ServiceId): Promise<Record<string, st
       const userId = await getCredential("basecamp.userId", "BASECAMP_USER_ID");
       return userId ? { userId } : {};
     }
+    case "spunmeter":
     case "groq":
       return {};
   }
@@ -314,6 +330,8 @@ async function isServiceConfigured(id: ServiceId): Promise<boolean> {
       ]);
       return !!(t && u);
     }
+    case "spunmeter":
+      return !!(await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN"));
     case "groq": {
       const k = await getCredential("groq.apiKey", "GROQ_API_KEY");
       return !!k;
@@ -322,10 +340,10 @@ async function isServiceConfigured(id: ServiceId): Promise<boolean> {
 }
 
 // ─── GET /api/settings/services ───────────────────────────────────────────────
-// Returns configuration and connection status for all 4 services.
+// Returns configuration and connection status for all services.
 // Probes are run in parallel to keep latency low.
 router.get("/services", async (req, res) => {
-  const serviceIds: ServiceId[] = ["gmail", "jira", "basecamp", "groq"];
+  const serviceIds: ServiceId[] = ["gmail", "jira", "basecamp", "spunmeter", "groq"];
 
   try {
     const results = await Promise.allSettled(
@@ -375,6 +393,9 @@ const SERVICE_SCHEMAS: Record<ServiceId, z.ZodObject<any>> = {
     apiToken: z.string().min(1),
     userId: z.string().min(1),
   }),
+  spunmeter: z.object({
+    apiToken: z.string().min(1),
+  }),
   groq: z.object({
     apiKey: z.string().min(1),
   }),
@@ -385,6 +406,7 @@ const CREDENTIAL_KEY_MAP: Record<ServiceId, Record<string, string>> = {
   gmail: { user: "gmail.user", password: "gmail.password" },
   jira: { baseUrl: "jira.baseUrl", userEmail: "jira.userEmail", apiToken: "jira.apiToken" },
   basecamp: { apiToken: "basecamp.apiToken", userId: "basecamp.userId" },
+  spunmeter: { apiToken: "spunmeter.apiToken" },
   groq: { apiKey: "groq.apiKey" },
 };
 

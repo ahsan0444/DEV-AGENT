@@ -366,6 +366,7 @@ export default function DailyLog() {
   // Bulk import + Basecamp sync modals
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [bcSyncOpen, setBcSyncOpen] = useState(false);
+  const [spSyncOpen, setSpSyncOpen] = useState(false);
 
   const [draftDayOpen, setDraftDayOpen] = useState(false);
 
@@ -671,6 +672,10 @@ export default function DailyLog() {
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBcSyncOpen(true)}>
                       <RefreshCw className="w-3.5 h-3.5 text-green-600 dark:text-green-400" />
                       Sync with Basecamp
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setSpSyncOpen(true)}>
+                      <RefreshCw className="w-3.5 h-3.5 text-primary" />
+                      Sync with SpunMeter
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -1111,6 +1116,13 @@ export default function DailyLog() {
       <BasecampSyncModal
         isOpen={bcSyncOpen}
         onClose={() => setBcSyncOpen(false)}
+        date={dateStr}
+      />
+
+      <BasecampSyncModal
+        service="spunmeter"
+        isOpen={spSyncOpen}
+        onClose={() => setSpSyncOpen(false)}
         date={dateStr}
       />
 

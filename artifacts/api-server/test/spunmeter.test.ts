@@ -1,0 +1,59 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
+import { connect, listEntries, pickIssue, remoteRow, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+
+const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
+
+test("talks to the endpoint, over JSON or an event stream", async () => {
+  const seen: string[] = [];
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body);
+    seen.push(`${msg.method} ${req.headers.authorization} ${req.headers["mcp-session-id"] ?? "-"}`);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    const result = msg.method === "initialize" ? {} :
+      msg.params.name === "boom" ? { isError: true, content: [{ type: "text", text: "no such issue" }] } :
+      { content: [{ type: "text", text: JSON.stringify({ list: [{ id: "a", date: "2026-12-01", minutes: 90, issue: `OA-246 ${title}`, note: "n" }] }) }] };
+    const reply = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result });
+    if (msg.method === "initialize") return res.writeHead(200, { "content-type": "application/json", "mcp-session-id": "s1" }).end(reply);
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(`event: message\ndata: ${reply}\n\n`);
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const call = await connect("t");
+    assert.equal((await listEntries(call, "2026-12-01", "2026-12-01"))[0].ticketId, "OMGXI-10952");
+    await assert.rejects(call("boom"), /no such issue/);
+    assert.deepEqual(seen.slice(0, 2), ["initialize Bearer t -", "notifications/initialized Bearer t s1"]);
+  } finally {
+    server.close();
+  }
+});
+
+test("picks one issue when a ticket has several", () => {
+  const issues = [
+    { key: "OA-1", title, assignee: "Other", updated: "2026-12-27" },
+    { key: "OA-2", title, assignee: "Me", updated: "2026-10-01" },
+    { key: "OA-3", title, assignee: "Me", updated: "2026-12-01" },
+    { key: "OA-4", title: title.replace("10952", "109520"), assignee: "Me", updated: "2026-12-28" },
+  ];
+  assert.equal(pickIssue("OMGXI-10952", issues, "Me", []), "OA-3");
+  assert.equal(pickIssue("OMGXI-10952", issues, "Me", ["OA-4", "OA-2"]), "OA-2");
+  assert.equal(pickIssue("OMGXI-1", issues, "Me", []), undefined);
+});
+
+test("only time that cannot double-log is sendable", () => {
+  const local = (id: number, ticketId: string, durationHours: number): LocalRow =>
+    ({ id, date: "2026-12-01", startTime: "09:00", endTime: "10:00", ticketId, description: "d", durationHours, basecampSynced: false });
+  const there = (ticket: string, minutes: number) => remoteRow({ id: ticket, date: "2026-12-01", minutes, issue: `OA-9 ${ticket}` });
+  const rows = reconcile(
+    [local(1, "AA-1", 1), local(2, "BB-2", 1), local(3, "CC-3", 1), local(4, "CC-3", 1), local(5, "DD-4", 1), local(6, "DD-4", 1)],
+    [there("BB-2", 60), there("CC-3", 60), there("DD-4", 90)],
+  );
+  // CC-3: one of two already sent, so the other fits. DD-4: 2h here, 1.5h there, neither sent: could double-log.
+  assert.deepEqual(sendable(rows, l => l.id === 3).map(l => l.id), [1, 4]);
+  assert.equal(minutesOf(0.42), 25);
+});

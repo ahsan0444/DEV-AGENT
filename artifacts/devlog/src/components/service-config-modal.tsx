@@ -43,6 +43,9 @@ const SERVICE_FIELDS: Record<string, FieldDef[]> = {
     { key: "apiToken", label: "API Token", placeholder: "your-basecamp-api-token", secret: true, hint: "Find your token", hintUrl: "https://launchpad.37signals.com/integrations" },
     { key: "userId", label: "User ID", placeholder: "12345678", secret: false, hint: "Your numeric Basecamp Classic user ID" },
   ],
+  spunmeter: [
+    { key: "apiToken", label: "API Token", placeholder: "jin_pat_…", secret: true, hint: "Create a token with write access", hintUrl: "https://spunmeter.com/jintech/settings" },
+  ],
   groq: [
     { key: "apiKey", label: "API Key", placeholder: "gsk_…", secret: true, hint: "Free — no credit card required", hintUrl: "https://console.groq.com/keys" },
   ],
@@ -52,6 +55,7 @@ const SERVICE_LABELS: Record<string, string> = {
   gmail: "Gmail",
   jira: "Jira",
   basecamp: "Basecamp",
+  spunmeter: "SpunMeter",
   groq: "Groq AI",
 };
 

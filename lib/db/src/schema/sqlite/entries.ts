@@ -17,6 +17,7 @@ export const timeEntriesTable = sqliteTable("time_entries", {
   durationHours: real("duration_hours").notNull(),
   basecampSynced: integer("basecamp_synced", { mode: "boolean" }).notNull().default(false),
   basecampTimeEntryId: text("basecamp_time_entry_id"),
+  spunmeterRef: text("spunmeter_ref"),
   createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
 }, (t) => [
   index("idx_time_entries_date").on(t.date),
@@ -26,6 +27,7 @@ export const insertTimeEntrySchema = createInsertSchema(timeEntriesTable).omit({
   id: true,
   createdAt: true,
   basecampSynced: true,
+  spunmeterRef: true,
 });
 
 export type InsertTimeEntry = z.infer<typeof insertTimeEntrySchema>;

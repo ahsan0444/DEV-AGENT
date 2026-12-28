@@ -5,17 +5,18 @@
  * and fixes it: push missing hours (after a preview of the to-dos they go to),
  * mark hand-logged ones as done, or pull Basecamp-only time into the log.
  * Comparison is by hours per day and ticket, so merged or reworded entries count.
+ * The same screen serves SpunMeter (`service`), whose rows have the same shape.
  */
 
 import { useEffect, useState } from "react";
 import { addDays, addMonths, addWeeks, format, parseISO } from "date-fns";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
   useBasecampCompare,
   useBasecampPull,
 } from "@workspace/api-client-react/src/generated/api";
-import type { BasecampSyncRow } from "@workspace/api-client-react/src/generated/api.schemas";
+import type { BasecampCompareResult, BasecampSyncRow } from "@workspace/api-client-react/src/generated/api.schemas";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,10 +28,11 @@ interface BasecampSyncModalProps {
   isOpen: boolean;
   onClose: () => void;
   date: string;  // YYYY-MM-DD
+  service?: "basecamp" | "spunmeter";
 }
 
 type Range = "day" | "week" | "month";
-type Planned = { entryId: number; date: string; ticketId: string; hours: number; todo: "existing" | "new" | "logged"; assign: boolean };
+type Planned = { entryId: number; date: string; ticketId: string; hours: number; todo: "existing" | "new" | "logged"; assign: boolean; issue?: string };
 type DispatchReply = { error?: string; basecampPushed: number; basecampErrors: string[]; plan: Planned[] };
 
 const STEP = { day: addDays, week: addWeeks, month: addMonths };
@@ -56,7 +58,9 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 
 const errorText = (e: unknown) => (e as any)?.data?.error ?? (e as Error)?.message ?? "Request failed";
 
-export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalProps) {
+export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" }: BasecampSyncModalProps) {
+  const spun = service === "spunmeter";
+  const name = spun ? "SpunMeter" : "Basecamp";
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [range, setRange] = useState<Range>("month");
@@ -74,10 +78,21 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
     if (isOpen) { setAnchor(date); reset(); }
   }, [isOpen, date]);
 
-  const { data, isLoading, error, refetch, isFetching } = useBasecampCompare(
+  const basecamp = useBasecampCompare(
     { date: anchor, range },
-    { query: { enabled: isOpen, staleTime: 0, refetchOnWindowFocus: false } },
+    { query: { enabled: isOpen && !spun, staleTime: 0, refetchOnWindowFocus: false } },
   );
+  const spunmeter = useQuery<BasecampCompareResult>({
+    queryKey: ["/api/spunmeter/compare", anchor, range],
+    queryFn: async () => {
+      const res = await fetch(`/api/spunmeter/compare?date=${anchor}&range=${range}`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+      return body;
+    },
+    enabled: isOpen && spun, staleTime: 0, refetchOnWindowFocus: false, retry: false,
+  });
+  const { data, isLoading, error, refetch, isFetching } = spun ? spunmeter : basecamp;
   const { mutateAsync: pull } = useBasecampPull();
 
   const rows = data?.rows ?? [];
@@ -103,7 +118,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
   const run = async (label: string, work: () => Promise<void>) => {
     setBusy(label);
     try { await work(); }
-    catch (e) { toast({ title: "Basecamp", description: errorText(e), variant: "destructive" }); }
+    catch (e) { toast({ title: name, description: errorText(e), variant: "destructive" }); }
     finally { setBusy(null); }
   };
 
@@ -127,16 +142,23 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
     return total;
   };
 
+  const send = async (dryRun: boolean, ids: { date: string; id: number }[]) => {
+    if (!spun) return dispatch(dryRun, ids);
+    setBusy(dryRun ? "Checking" : "Pushing");
+    const r = await post<{ pushed: number; plan: Planned[]; notes: string[] }>("/api/spunmeter/push", { ids: ids.map(e => e.id), dryRun });
+    return r;
+  };
+
   const preview = () => run("Checking", async () => {
     setReport(null);
-    const r = await dispatch(true, chosenEntries);
+    const r = await send(true, chosenEntries);
     setPlan(r.plan);
     if (r.notes.length) setReport({ pushed: 0, notes: r.notes });
   });
 
   // Push exactly what was previewed.
   const push = () => run("Pushing", async () => {
-    const r = await dispatch(false, plan!.map(p => ({ date: p.date, id: p.entryId })));
+    const r = await send(false, plan!.map(p => ({ date: p.date, id: p.entryId })));
     setReport({ pushed: r.pushed, notes: r.notes });
     setPlan(null);
     setPicked({});
@@ -145,12 +167,12 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
 
   const mark = (row: BasecampSyncRow) => run("Saving", async () => {
     const ids = unsynced(row).map(l => l.id);
-    await post("/api/entries/basecamp-mark", { ids, logged: true });
+    await post(`/api/${spun ? "spunmeter/mark" : "entries/basecamp-mark"}`, { ids, logged: true });
     await changed();
     toast({
       title: `${row.ticketId} marked as logged`,
       action: (
-        <Button size="sm" variant="outline" onClick={() => post("/api/entries/basecamp-mark", { ids, logged: false }).then(changed)}>
+        <Button size="sm" variant="outline" onClick={() => post(`/api/${spun ? "spunmeter/mark" : "entries/basecamp-mark"}`, { ids, logged: false }).then(changed)}>
           Undo
         </Button>
       ),
@@ -175,9 +197,9 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
     <Dialog open={isOpen} onOpenChange={open => { if (!open && !busy) onClose(); }}>
       <DialogContent className="sm:max-w-[680px] h-[85vh] bg-popover border-border text-foreground flex flex-col gap-3">
         <DialogHeader className="shrink-0">
-          <DialogTitle className="text-lg font-semibold tracking-tight">Basecamp timesheet</DialogTitle>
+          <DialogTitle className="text-lg font-semibold tracking-tight">{name} timesheet</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            What you logged here against what Basecamp has, by day and ticket.
+            What you logged here against what {name} has, by day and ticket.
           </DialogDescription>
         </DialogHeader>
 
@@ -205,9 +227,9 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
 
         {data && (
           <dl className="grid grid-cols-3 gap-2 shrink-0">
-            {[["Logged here", localTotal], ["In Basecamp", remoteTotal], ["Still to log", missingTotal]].map(([name, value]) => (
-              <div key={name} className="rounded-lg border border-border bg-card px-3 py-2">
-                <dt className="text-[11px] text-muted-foreground">{name}</dt>
+            {[["Logged here", localTotal], [`In ${name}`, remoteTotal], ["Still to log", missingTotal]].map(([title, value]) => (
+              <div key={title} className="rounded-lg border border-border bg-card px-3 py-2">
+                <dt className="text-[11px] text-muted-foreground">{title}</dt>
                 <dd className="text-lg font-semibold tabular-nums">{hours(value as number)}</dd>
               </div>
             ))}
@@ -217,7 +239,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
         <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3">
           {report && (
             <div role="status" className="rounded-lg border border-border bg-card p-3 text-xs space-y-1">
-              {report.pushed > 0 && <p className="font-medium">{report.pushed} {report.pushed === 1 ? "entry" : "entries"} pushed to Basecamp.</p>}
+              {report.pushed > 0 && <p className="font-medium">{report.pushed} {report.pushed === 1 ? "entry" : "entries"} pushed to {name}.</p>}
               {report.notes.map(n => <p key={n} className="text-muted-foreground">{n}</p>)}
             </div>
           )}
@@ -226,8 +248,8 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
             [1, 2, 3].map(i => <Skeleton key={i} className="h-12 w-full bg-muted/30 rounded-lg" />)
           ) : error ? (
             <div className="rounded-lg border border-border bg-card p-4 text-sm space-y-2">
-              <p className="font-medium">{notConfigured ? "Basecamp isn't connected" : "Couldn't read Basecamp"}</p>
-              <p className="text-xs text-muted-foreground">{notConfigured ? "Add your API token and user ID in Settings." : errorText(error)}</p>
+              <p className="font-medium">{notConfigured ? `${name} isn't connected` : `Couldn't read ${name}`}</p>
+              <p className="text-xs text-muted-foreground">{notConfigured ? spun ? "Add your API token in Settings." : "Add your API token and user ID in Settings." : errorText(error)}</p>
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" onClick={() => refetch()}>Retry</Button>
                 {notConfigured && <Link href="/settings"><Button size="sm" variant="outline">Open Settings</Button></Link>}
@@ -245,14 +267,14 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
                   <li key={p.entryId} className="flex gap-3 px-3 py-1.5">
                     <span className="w-14 text-muted-foreground">{format(parseISO(p.date), "d MMM")}</span>
                     <span className="font-mono font-medium">{p.ticketId}</span>
-                    <span className="text-muted-foreground">{p.todo === "new" ? "new to-do" : p.todo === "logged" ? "already logged" : "existing to-do"}{p.assign && ", assign to you"}</span>
+                    <span className="text-muted-foreground">{p.issue ?? (p.todo === "new" ? "new to-do" : p.todo === "logged" ? "already logged" : "existing to-do")}{p.assign && ", assign to you"}</span>
                     <span className="ml-auto tabular-nums">{hours(p.hours)}</span>
                   </li>
                 ))}
               </ul>
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">Nothing logged here or in Basecamp for this {range}.</p>
+            <p className="py-8 text-center text-sm text-muted-foreground">Nothing logged here or in {name} for this {range}.</p>
           ) : shown.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">Everything is in sync.</p>
           ) : (
@@ -272,7 +294,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
                         <p className="flex items-center gap-2 text-xs">
                           <span className="font-mono font-semibold">{row.ticketId || "No ticket"}</span>
                           <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${STATUS[row.status].dot}`} />
-                          <span className="text-muted-foreground">{STATUS[row.status].label}</span>
+                          <span className="text-muted-foreground">{STATUS[row.status].label.replace("Basecamp", name)}</span>
                         </p>
                         <p className="truncate text-xs text-muted-foreground">
                           {(row.local.length ? row.local : row.basecamp).map(e => e.description).join("; ")}
@@ -287,7 +309,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
                           Mark as logged
                         </Button>
                       )}
-                      {row.status === "remote" && (
+                      {row.status === "remote" && !spun && (
                         <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={!!busy || !row.ticketId} onClick={() => pullRow(row)}>
                           Add to log
                         </Button>
@@ -312,7 +334,7 @@ export function BasecampSyncModal({ isOpen, onClose, date }: BasecampSyncModalPr
           </Button>
           {plan ? (
             <Button size="sm" disabled={!!busy || plan.length === 0} onClick={push}>
-              Push {plan.length} to Basecamp
+              Push {plan.length} to {name}
             </Button>
           ) : (
             <Button size="sm" disabled={!!busy || chosenEntries.length === 0} onClick={preview}>

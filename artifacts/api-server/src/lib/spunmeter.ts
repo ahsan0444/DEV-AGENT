@@ -1,0 +1,100 @@
+// SpunMeter is read and written through its MCP endpoint (JSON-RPC over HTTP):
+// the tools take issue keys and plain durations, and their answers are stable JSON.
+// Keep this file free of database imports so it can be tested on its own.
+import type { RemoteRow, SyncRow, LocalRow } from "./reconcile.ts";
+
+const endpoint = () => process.env.SPUNMETER_URL ?? "https://spunmeter.com/api/mcp";
+
+export type Call = <T = any>(tool: string, args?: Record<string, unknown>) => Promise<T>;
+
+export async function connect(token: string): Promise<Call> {
+  let session: string | null = null;
+  let id = 0;
+  const post = async (method: string, params: unknown, notify = false) => {
+    const res = await fetch(endpoint(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(session ? { "Mcp-Session-Id": session } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: ++id }) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status === 401) throw new Error("SpunMeter rejected the token");
+    if (!res.ok) throw new Error(`SpunMeter answered ${res.status}`);
+    session = res.headers.get("mcp-session-id") ?? session;
+    if (notify) return undefined;
+    const body = await res.text();
+    // Either plain JSON or a server-sent event stream carrying the reply.
+    const message = res.headers.get("content-type")?.includes("text/event-stream")
+      ? body.split("\n").filter(l => l.startsWith("data:")).map(l => JSON.parse(l.slice(5))).find(m => m.id === id)
+      : JSON.parse(body);
+    if (!message || message.error) throw new Error(message?.error?.message ?? "No reply from SpunMeter");
+    return message.result;
+  };
+
+  await post("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "DevAgent", version: "0.1.0" } });
+  await post("notifications/initialized", {}, true);
+
+  return async (tool, args = {}) => {
+    const result = await post("tools/call", { name: tool, arguments: args });
+    const text: string = result.content?.find((c: any) => c.type === "text")?.text ?? "";
+    if (result.isError) throw new Error(text || `SpunMeter could not run ${tool}`);
+    try { return JSON.parse(text); } catch { return text as any; }
+  };
+}
+
+type Entry = { id: string; date: string; minutes: number; issue?: string; note?: string };
+type Issue = { key: string; title: string; assignee?: string; updated?: string };
+
+const JIRA_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
+const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIRA_KEY) ?? ([] as string[])).includes(ticket.toUpperCase());
+
+/** `issue` reads "OA-12 https://…/browse/OMGXI-7363 - Title": the Jira key is what we log by. */
+export function remoteRow(e: Entry): RemoteRow & { issueKey: string } {
+  const [issueKey = "", ...title] = (e.issue ?? "").split(" ");
+  const jira = `${title.join(" ")} ${e.note ?? ""}`.match(/\b[A-Z][A-Z0-9]+-\d+\b/)?.[0];
+  return { id: e.id, date: e.date, hours: e.minutes / 60, description: e.note ?? "", ticketId: jira ?? issueKey, issueKey };
+}
+
+export async function listEntries(call: Call, from: string, to: string) {
+  const reply = await call<{ list?: Entry[] }>("get_time_entries", { from, to, limit: 500 });
+  const list = reply.list ?? [];
+  // A cut-off list would make logged time look missing, and it would be sent again.
+  if (list.length >= 500) throw new Error("Too many entries to compare safely. Pick a shorter range.");
+  return list.map(remoteRow);
+}
+
+/**
+ * One Jira ticket can have several SpunMeter issues. Prefer the one time was
+ * last logged on, then one assigned to you, then the most recently updated.
+ */
+export function pickIssue(ticket: string, issues: Issue[], me: string, recent: string[]): string | undefined {
+  const matching = issues.filter(i => i.key.toUpperCase() === ticket.toUpperCase() || mentions(i.title, ticket));
+  const used = recent.find(k => matching.some(i => i.key === k));
+  if (used) return used;
+  return matching.sort((a, b) =>
+    Number(b.assignee === me) - Number(a.assignee === me) || (b.updated ?? "").localeCompare(a.updated ?? ""))[0]?.key;
+}
+
+export async function findIssue(call: Call, ticket: string, me: string, recent: string[]) {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
+  return pickIssue(ticket, reply.issues ?? [], me, recent);
+}
+
+/**
+ * The entries safe to send: those of a ticket-day SpunMeter lacks, or lacks enough
+ * of that all the unsent ones fit in the gap. Anything else could double-log.
+ */
+export function sendable(rows: SyncRow[], sent: (l: LocalRow) => boolean): LocalRow[] {
+  return rows.flatMap(r => {
+    const unsent = r.local.filter(l => !sent(l));
+    const hours = unsent.reduce((s, l) => s + l.durationHours, 0);
+    const fits = r.status === "missing" || (r.status === "partial" && hours <= r.localHours - r.basecampHours + 0.03);
+    return fits ? unsent : [];
+  });
+}
+
+export const minutesOf = (hours: number) => Math.max(1, Math.round(hours * 60));
