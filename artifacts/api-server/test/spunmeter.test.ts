@@ -121,3 +121,22 @@ test("a timed-out write that did arrive counts as logged", async () => {
   assert.equal(await logEntry(answering([{ id: "a", date: entry.date, minutes: 30, note: "n", issue: "OA-1 x" }]), entry, new Set()), "a");
   await assert.rejects(logEntry(answering([]), entry, new Set()), /slow/);
 });
+
+test("matches each reply to its own call when several run at once", async () => {
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    const reply = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: JSON.stringify(msg.params.name ?? "") }] } });
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(`data: ${reply}\n\n`);
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    const call = await connect("t");
+    assert.deepEqual(await Promise.all([call("whoami"), call("my_day"), call("search_issues")]), ["whoami", "my_day", "search_issues"]);
+  } finally {
+    server.close();
+  }
+});

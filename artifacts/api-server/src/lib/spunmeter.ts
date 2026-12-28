@@ -14,6 +14,7 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
   let session: string | null = null;
   let id = 0;
   const send = async (method: string, params: unknown, notify = false) => {
+    const mine = notify ? undefined : ++id;
     const res = await fetch(endpoint(), {
       method: "POST",
       headers: {
@@ -22,7 +23,7 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
         Accept: "application/json, text/event-stream",
         ...(session ? { "Mcp-Session-Id": session } : {}),
       },
-      body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: ++id }) }),
+      body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: mine }) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (res.status === 401) throw new Error("SpunMeter rejected the token");
@@ -32,7 +33,7 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
     const body = await res.text();
     // Either plain JSON or a server-sent event stream carrying the reply.
     const message = res.headers.get("content-type")?.includes("text/event-stream")
-      ? body.split("\n").filter(l => l.startsWith("data:")).map(l => JSON.parse(l.slice(5))).find(m => m.id === id)
+      ? body.split("\n").filter(l => l.startsWith("data:")).map(l => JSON.parse(l.slice(5))).find(m => m.id === mine)
       : JSON.parse(body);
     if (!message || message.error) throw new Error(message?.error?.message ?? "No reply from SpunMeter");
     return message.result;
