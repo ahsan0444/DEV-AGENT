@@ -1,6 +1,7 @@
 // What a new SpunMeter issue needs to know about its Jira ticket.
 import axios from "axios";
 import { getCredential } from "./credentials";
+import { SPRINT_FIELDS, sprintName } from "./sprint";
 
 export async function jiraTicket(key: string) {
   if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(key)) throw new Error("not a Jira ticket number");
@@ -13,7 +14,7 @@ export async function jiraTicket(key: string) {
   if (!base || !email || !token) throw new Error("Jira is not configured");
   const options = { auth: { username: email, password: token }, timeout: 30_000 };
   const [issue, mine] = await Promise.all([
-    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: "summary,issuetype,customfield_10020" } }),
+    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: `summary,issuetype,${SPRINT_FIELDS}` } }),
     // Is, or ever was, assigned to me: reviewing or discussing a ticket doesn't make it mine.
     axios.get(`${base}/rest/api/3/search/jql`, { ...options, params: { jql: `key = "${key}" AND assignee WAS currentUser()`, fields: "key" } }),
   ]);
@@ -22,7 +23,7 @@ export async function jiraTicket(key: string) {
   return {
     title: `${base}/browse/${key.toUpperCase()} - ${fields.summary}`,
     isBug: /bug/i.test(fields.issuetype?.name ?? ""),
-    sprint: (fields.customfield_10020?.at(-1)?.name ?? "") as string,
+    sprint: sprintName(fields),
     mine: (mine.data.issues?.length ?? 0) > 0,
   };
 }

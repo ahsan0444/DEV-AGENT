@@ -31,6 +31,7 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
+import { sprintName } from "../lib/sprint.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
 import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
@@ -1661,22 +1662,15 @@ async function submitDay(req: Request, res: Response) {
           const authHeader = Buffer.from(`${email}:${jiraToken}`).toString("base64");
           // Fetch assignee, summary, issuetype, labels, and sprint custom field
           const r = await axios.get(
-            `${baseUrl}/rest/api/3/issue/${ticketKey}?fields=assignee,summary,issuetype,labels,customfield_10020`,
+            `${baseUrl}/rest/api/3/issue/${ticketKey}?fields=assignee,summary,issuetype,labels,customfield_10006,customfield_10020`,
             { headers: { Authorization: `Basic ${authHeader}`, Accept: "application/json" } }
           );
           const assigneeEmail: string = r.data.fields?.assignee?.emailAddress || "";
           const summary: string = r.data.fields?.summary || "";
           const issueType: string = r.data.fields?.issuetype?.name || "Task";
           const labels: string[] = r.data.fields?.labels || [];
-          // Sprint name from customfield_10020 (array of sprint objects)
-          const sprintField = r.data.fields?.customfield_10020;
-          let sprintName = "";
-          if (Array.isArray(sprintField) && sprintField.length > 0) {
-            // Use the most recent (last) sprint
-            const sprint = sprintField[sprintField.length - 1];
-            sprintName = sprint?.name || "";
-          }
-          return { isMine: assigneeEmail.toLowerCase() === email.toLowerCase(), summary, issueType, labels, sprintName };
+          const sprint = sprintName(r.data.fields ?? {});
+          return { isMine: assigneeEmail.toLowerCase() === email.toLowerCase(), summary, issueType, labels, sprintName: sprint };
         } catch (err: any) {
           const msg: string = err?.response?.data?.errorMessages?.[0] || err?.response?.data?.message || err?.message || "Jira API error";
           return { isMine: false, summary: "", issueType: "Task", labels: [], sprintName: "", error: msg };
