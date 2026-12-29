@@ -561,6 +561,7 @@ router.get("/recent-tickets", async (req, res) => {
     // General work is always one pick away, used this week or not.
     for (const item of sprintItems) {
       if (recent.slice(0, 6).includes(item.ticket)) continue;
+      if (recent.includes(item.ticket)) recent.splice(recent.indexOf(item.ticket), 1);
       recent.splice(5, 0, item.ticket);
       last[item.ticket] ??= item.name;
     }
