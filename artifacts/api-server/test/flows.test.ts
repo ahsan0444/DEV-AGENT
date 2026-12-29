@@ -55,3 +55,9 @@ test("general work is found by its name or key, however it is typed", () => {
   for (const typed of ["sprint", "manage", "6874", "OMG-6874"]) assert.equal(itemsMatching(typed).length, 1, typed);
   assert.equal(itemsMatching("OMGXI-1234").length, 0);
 });
+
+test("the item's name and bare number are understood however they are spaced", () => {
+  for (const typed of ["6874", "sprint-management", "Sprint  Management", "SPRINT_MANAGEMENT"]) assert.equal(itemNamed(typed)?.ticket, "OMGXI-6874", typed);
+  assert.equal(itemNamed("687"), undefined);
+  assert.equal(itemsMatching("omg 6874").length, 1);
+});

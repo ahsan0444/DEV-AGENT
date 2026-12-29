@@ -1,6 +1,6 @@
 // Keeping SpunMeter in step with a Jira sprint, and QA's copies of its tickets.
 // No database imports: tested on its own against a fake SpunMeter.
-import { about, bulkLookup, createIssue, isDown, ownTitle, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
+import { about, bulkLookup, createIssue, isDown, ownTitle, findAnywhere, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
 import { fieldChanges } from "./fields.ts";
 import { targetStatus, type Category, type Status, type StatusMap } from "./status.ts";
 
@@ -140,11 +140,11 @@ const scopeOf = (ctx: Ctx, key: string) => {
 export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   if (t.isEpic) return { key: t.key, action: "none", why: "a Jira epic" };
   const board = boardOf(ctx, t.key);
-  if (board?.missing.length) return { key: t.key, action: "cannot", why: `can't find the ${board.missing.join(", ")} epic; pick it in Settings` };
   const scope = scopeOf(ctx, t.key);
   const skip = await notMine(call, ctx.qaEpic, t.key, ctx.me, scope);
   const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, scope, ctx.lookup);
-  if (issue) return changes(call, ctx, t, issue);
+  const found = issue ?? (board ? await findAnywhere(call, t.key, ctx.me, ctx.qaEpic) : undefined);
+  if (found) return changes(call, ctx, t, found);
   if (t.jiraStatus.category === "done") return { key: t.key, action: "none", why: "done in Jira, never tracked" };
   const chosen = t.isBug ? (board ?? ctx).bugsEpic : (board ?? ctx).tasksEpic;
   // A board's ticket never falls back to a sprint epic.
@@ -152,6 +152,8 @@ export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   let epic = ctx.epics?.get(epicKey);
   if (!board && !epic) ctx.epics?.set(epicKey, epic = findEpic(call, t.sprint, t.isBug, chosen));
   const parent = board ? chosen : await (epic ?? findEpic(call, t.sprint, t.isBug, chosen));
+  // A missing epic matters only now that one is needed.
+  if (!parent && board?.missing.length) return { key: t.key, action: "cannot", why: `can't find the ${board.missing.join(", ")} epic; pick it in Settings` };
   if (!parent) return { key: t.key, action: "cannot", why: `no ${t.isBug ? "Bugs" : "Tasks"} epic for ${board ? "its board" : t.sprint || "its sprint"}` };
   // The search covers recent sprints only; an older sprint's own epic is checked too.
   // (The search above covered the scope, so only an older sprint's epic is left.)

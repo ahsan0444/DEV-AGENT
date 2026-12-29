@@ -385,6 +385,12 @@ export async function qaCopies(call: Call, epic: string, ticket: string) {
   return (reply.issues ?? []).filter(i => about(i, ticket));
 }
 
+/** A board's ticket filed before the recent sprints, or under an epic since swapped: looked for everywhere, QA's copies aside. */
+export async function findAnywhere(call: Call, ticket: string, me: string, qaEpic: string | undefined) {
+  const copies = qaEpic ? await qaCopies(call, qaEpic, ticket) : [];
+  return findIssue(call, ticket, me, [], undefined, new Set(copies.map(c => c.key)));
+}
+
 export async function findQaEpic(call: Call): Promise<string | undefined> {
   const reply = await call<{ issues?: Issue[] }>("search_issues", {
     query: `project = ${PROJECT} AND type = Epic AND text ~ "QA Testing"`, status: "any", limit: 20,

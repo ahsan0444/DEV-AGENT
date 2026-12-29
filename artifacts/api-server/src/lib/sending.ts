@@ -15,3 +15,13 @@ export function hold(ids: number[]): () => void {
     }
   };
 }
+
+const editing = new Set<number>();
+export const isEditing = (id: number) => editing.has(id);
+
+/** As `hold`, for a save or delete: a dispatch must not read the entry until it is done. */
+export function holdForEdit(id: number): () => void {
+  const release = hold([id]);
+  editing.add(id);
+  return () => { editing.delete(id); release(); };
+}

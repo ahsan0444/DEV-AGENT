@@ -19,7 +19,10 @@ router.get("/jira/search", async (req, res) => {
     getCredential("jira.apiToken", "JIRA_API_TOKEN"),
   ]);
 
+  // General work needs nothing from Jira, so it is offered even when Jira fails.
+  const items = itemsMatching(query).map(i => ({ key: i.ticket, summary: i.name, status: "", issueType: "" }));
   if (!baseUrl || !email || !token) {
+    if (items.length) return res.json(items);
     return res.status(503).json({ error: "Jira not configured — add credentials in Settings → Services" });
   }
 
@@ -81,11 +84,11 @@ router.get("/jira/search", async (req, res) => {
     }
 
     // Jira's ticket under a sprint item's key is unrelated, so the item's name is shown.
-    const items = itemsMatching(query).map(i => ({ key: i.ticket, summary: i.name, status: "", issueType: "" }));
     const rest = Array.from(ticketMap.values()).filter(t => !sprintItem(t.key));
     res.json([...items, ...rest].slice(0, 20));
   } catch (err: unknown) {
     req.log.error(err);
+    if (items.length) return res.json(items);
     const msg = err instanceof Error ? err.message : "Jira search failed";
     res.status(500).json({ error: msg });
   }

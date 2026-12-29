@@ -61,9 +61,11 @@ export function memo<T>(key: string, ms: number, work: () => Promise<T>): Promis
   const value = work();
   remembered.set(key, { at: Date.now(), value });
   value.catch(() => remembered.delete(key));
+  // "Not there" is not kept either: it may be created any moment.
+  value.then(v => v === undefined && remembered.delete(key), () => {});
   return value;
 }
-export const forget = () => remembered.clear();
+export const forget = (key?: string) => void (key === undefined ? remembered.clear() : remembered.delete(key));
 
 /** One connection for a few minutes: each new one costs two requests of SpunMeter's limit. */
 export async function spunmeter(): Promise<Call> {

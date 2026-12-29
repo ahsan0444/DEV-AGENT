@@ -27,7 +27,7 @@ import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
 import { resync } from "./spunmeter";
-import { hold, isHeld } from "../lib/sending";
+import { hold, holdForEdit, isEditing, isHeld } from "../lib/sending";
 import { realId, sameTicket } from "../lib/reconcile";
 import { minutesOf, ownTitle } from "../lib/spunmeter";
 import { lookup as dnsLookup } from "dns/promises";
@@ -67,9 +67,9 @@ function calcDuration(start: string, end: string): number {
  */
 function normalizeTicketId(raw: string): string {
   // "Sprint management" typed as the ticket means its key.
-  return (itemNamed(raw)?.ticket ?? raw).trim().toUpperCase()
+  return asJiraKey((itemNamed(raw)?.ticket ?? raw).trim().toUpperCase()
     .replace(/\s*-\s*/g, "-")                      // normalize spaces around any dash
-    .replace(/^([A-Z]+)\s+(\d+)$/, "$1-$2");       // OMGXI 9263 → OMGXI-9263
+    .replace(/^([A-Z]+)\s+(\d+)$/, "$1-$2"));      // OMGXI 9263 → OMGXI-9263
 }
 
 // ─────────────────────────────────────────────────────────
@@ -167,7 +167,7 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
         const m3 = rest.match(/^([A-Za-z][A-Za-z_\s]{0,40}?)\s*[–—:]\s*(.+)$/);
         if (m3) {
           // Convert label to an uppercase underscore key ("Code Review" → "CODE_REVIEW")
-          ticketId = m3[1].trim().toUpperCase().replace(/\s+/g, "_");
+          ticketId = itemNamed(m3[1])?.ticket ?? m3[1].trim().toUpperCase().replace(/\s+/g, "_");
           description = m3[2].trim();
         }
         // Priority 4 — no pattern matched: MISC + full text as description (already set above)
@@ -367,7 +367,7 @@ router.put("/:id", async (req, res) => {
   let release = () => {};
   try {
     if (isHeld(id)) return res.status(409).json({ error: BUSY_ENTRY });
-    release = hold([id]);
+    release = holdForEdit(id);
     const existing = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.id, id));
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
@@ -475,7 +475,7 @@ router.delete("/:id", async (req, res) => {
   let release = () => {};
   try {
     if (isHeld(id)) return res.status(409).json({ error: BUSY_ENTRY });
-    release = hold([id]);
+    release = holdForEdit(id);
     const existing = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.id, id));
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
@@ -558,12 +558,17 @@ router.get("/recent-tickets", async (req, res) => {
       }
     }
 
-    // General work is always one pick away, used this week or not.
-    for (const item of sprintItems) {
-      if (recent.slice(0, 6).includes(item.ticket)) continue;
-      if (recent.includes(item.ticket)) recent.splice(recent.indexOf(item.ticket), 1);
-      recent.splice(5, 0, item.ticket);
-      last[item.ticket] ??= item.name;
+    // General work is always one pick away, used this week or not. The screen shows six.
+    const items = sprintItems.map(i => i.ticket);
+    for (const item of sprintItems) last[item.ticket] ??= item.name;
+    const shown = recent.slice(0, 6);
+    const missing = items.filter(t => !shown.includes(t));
+    if (missing.length) {
+      const others = recent.filter(t => !missing.includes(t));
+      let keep = 6 - missing.length;
+      // Items already on show keep their place.
+      const top = others.filter(t => items.includes(t) || keep-- > 0).slice(0, 6 - missing.length);
+      recent.splice(0, recent.length, ...top, ...missing, ...others.filter(t => !top.includes(t)));
     }
 
     res.json({ tickets: recent, last });
@@ -1446,6 +1451,9 @@ router.post("/submit-day", async (req, res) => {
   try {
     if (!req.body?.dryRun) {
       const day = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+      if (day.some((e: { id: number }) => isEditing(e.id))) {
+        return res.status(409).json({ error: "An entry of this day is still being saved. Try again in a moment." });
+      }
       release = hold(day.map((e: { id: number }) => e.id));
     }
     await submitDay(req, res);
@@ -1795,7 +1803,10 @@ async function submitDay(req: Request, res: Response) {
         isBug: boolean
       ): Promise<string> {
         try {
-          const lists = await getRecentListNames();
+          const all = await getRecentListNames();
+          // Sprint lists only when there are any: a permanent list such as office admin is no place for a ticket.
+          const sprinty = all.filter(l => /^s\d+/i.test(l.name));
+          const lists = sprinty.length ? sprinty : all;
 
           // 1. Try matching Jira sprint name directly against list names
           if (sprintName) {

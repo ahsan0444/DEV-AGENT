@@ -15,8 +15,12 @@ const CMS = 0;
 const project = (call: Call) =>
   call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false });
 
-const context = (call: Call, cfg: SpunmeterConfig) =>
-  memo(`context ${JSON.stringify(cfg)}`, 2 * 60_000, () => freshContext(call, cfg));
+async function context(call: Call, cfg: SpunmeterConfig) {
+  const key = `context ${JSON.stringify(cfg)}`;
+  const ctx = await memo(key, 2 * 60_000, () => freshContext(call, cfg));
+  if (!ctx.qaEpic) forget(key);
+  return ctx;
+}
 
 async function freshContext(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
   const [{ statuses, members }, me, qaEpic, scope, cms] = await Promise.all([
