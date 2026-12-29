@@ -1433,6 +1433,8 @@ async function submitDay(req: Request, res: Response) {
   const sendEmail = parsed.data.sendEmail && !dryRun;
   const dayEntries = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
   const entries = entryIds ? dayEntries.filter((e: { id: number }) => entryIds.includes(e.id)) : dayEntries;
+  // An empty log must never be mailed or mark the day as sent.
+  if (!entries.length) return res.status(400).json({ error: "No entries for this date" });
 
   const result: {
     emailSent: boolean;

@@ -158,7 +158,8 @@ export function EntryModal({
 
   const selectDropdownItem = (item: typeof dropdownItems[0]) => {
     setTicketId(item.key);
-    if (item.summary && !initialData) {
+    // Never over something already typed.
+    if (item.summary && !initialData && !description.trim()) {
       setDescription(item.summary);
     }
     setTicketFocused(false);
@@ -213,7 +214,7 @@ export function EntryModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!startTime || !endTime || !ticketId || !description || hasInvalidDuration) return;
+    if (isSaving || !startTime || !endTime || !ticketId || !description || hasInvalidDuration) return;
     onSave({ date, startTime, endTime, ticketId, description });
   };
 

@@ -291,7 +291,9 @@ function GapRow({ startTime, endTime, minutes, onLog }: { startTime: string; end
 let lastDay: Date | undefined;
 function dayAsked(search: string): Date | undefined {
   const value = new URLSearchParams(search).get("date");
-  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseISO(value) : undefined;
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = parseISO(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
 }
 
 export default function DailyLog() {
@@ -399,9 +401,11 @@ export default function DailyLog() {
   useEffect(() => {
     if (askedDate) setCurrentDate(askedDate);
     if (!asked && !askedDate) return;
+    if (entriesLoading) return;
+    if (asked === "new" && entries && localEntries.length !== entries.length) return;
     if (asked) ({
       new: () => openNewEntry(),
-      dispatch: () => setSubmitModalOpen(true),
+      dispatch: () => (localEntries.length ? setSubmitModalOpen(true) : toast({ title: "Nothing to dispatch", description: "This day has no entries." })),
       draft: () => setDraftDayOpen(true),
       import: () => setBulkImportOpen(true),
       basecamp: () => setBcSyncOpen(true),
@@ -410,7 +414,7 @@ export default function DailyLog() {
     // Used once, so leaving and coming back doesn't jump again.
     navigate("/", { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per request
-  }, [asked, askedDate?.getTime()]);
+  }, [asked, askedDate?.getTime(), entriesLoading, localEntries]);
 
   // Keyboard shortcuts (when not typing in a field) — see the "?" cheatsheet in the shell.
   useEffect(() => {

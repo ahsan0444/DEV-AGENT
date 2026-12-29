@@ -60,8 +60,10 @@ interface SubmitDayModalProps {
 type Phase = "confirm" | "dispatching" | "results";
 type PreviewState = "idle" | "loading" | "ready" | "error";
 
-/** Edited emails not sent yet, by day. */
-const drafts = new Map<string, { subject: string; body: string }>();
+/** Edited emails not sent yet, by day, each tied to the entries it was written about. */
+const drafts = new Map<string, { subject: string; body: string; about: string }>();
+const signature = (entries: TimeEntry[]) =>
+  JSON.stringify(entries.map(e => [e.id, e.startTime, e.endTime, e.ticketId, e.description]));
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
@@ -128,6 +130,8 @@ export function SubmitDayModal({
       .finally(() => setWarningsChecked(true));
   }, [isOpen, date]);
 
+  const about = signature(entries);
+  const [previewDay, setPreviewDay] = useState("");
   const loadPreview = useCallback(async (attempt: number) => {
     setPreviewState("loading");
     try {
@@ -139,7 +143,10 @@ export function SubmitDayModal({
       if (!resp.ok) throw new Error("Preview generation failed");
       const data: EmailPreview = await resp.json();
       setEmailPreview(data);
-      const draft = attempt === 0 ? drafts.get(date) : undefined;
+      const kept = attempt === 0 ? drafts.get(date) : undefined;
+      // An entry added or changed since must reach the email, so the old text is dropped.
+      const draft = kept?.about === about ? kept : undefined;
+      setPreviewDay(date);
       setEditedSubject(draft?.subject ?? data.subject);
       setEditedBody(draft?.body ?? data.body);
       // Sending a second time has to be a deliberate tick.
@@ -148,13 +155,13 @@ export function SubmitDayModal({
     } catch {
       setPreviewState("error");
     }
-  }, [date]);
+  }, [date, about]);
 
   useEffect(() => {
-    if (previewState !== "ready" || !emailPreview) return;
+    if (!isOpen || previewDay !== date || previewState !== "ready" || !emailPreview) return;
     if (editedBody === emailPreview.body && editedSubject === emailPreview.subject) drafts.delete(date);
-    else drafts.set(date, { subject: editedSubject, body: editedBody });
-  }, [previewState, emailPreview, editedBody, editedSubject, date]);
+    else drafts.set(date, { subject: editedSubject, body: editedBody, about });
+  }, [isOpen, previewDay, previewState, emailPreview, editedBody, editedSubject, date, about]);
   useEffect(() => {
     if (submitResult?.emailSent) drafts.delete(date);
   }, [submitResult, date]);
@@ -444,7 +451,7 @@ export function SubmitDayModal({
               <div className="px-6 py-4 flex items-center gap-2 border-t border-border shrink-0">
                 <Button variant="outline" onClick={onClose}>Cancel</Button>
                 {previewState === "error" && sendEmail ? (
-                  <Button onClick={() => dispatchNow(false)} className="ml-auto bg-primary hover:bg-primary/90 shadow-lg shadow-primary/20 gap-2">
+                  <Button onClick={() => dispatchNow(false)} disabled={entries.length === 0} className="ml-auto bg-primary hover:bg-primary/90 shadow-lg shadow-primary/20 gap-2">
                     <Send className="w-4 h-4" /> Send without preview
                   </Button>
                 ) : (
