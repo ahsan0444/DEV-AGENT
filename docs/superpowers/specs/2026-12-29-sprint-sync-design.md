@@ -51,6 +51,11 @@ A new page in the app.
   tickets (the `Sprint Tickets` setting) are left out.
 - Columns: ticket, Jira status, SpunMeter status, Jira points, SpunMeter points,
   planned action (create, update, nothing, cannot).
+- A ticket's SpunMeter counterpart is chosen as the push chooses it, but never
+  from the QA epic. So an open ticket carried over from an earlier sprint is
+  updated, and a `Done` one from an earlier sprint gets a new ticket.
+- Jira epics, and Jira tickets already done with no SpunMeter ticket, are not
+  created. Sub-tasks are.
 - "Sync" opens nothing new: the table is the preview. The button states the
   counts, for example "Create 4, update 9". It acts on the rows currently shown.
 - Each row reports its own result. A failure does not stop the others. Running
@@ -60,10 +65,13 @@ A new page in the app.
 
 - **Create** a missing ticket under `sNNN Sprint Tasks` or `sNNN Sprint Bugs`,
   with the same title format and assignee rule the push already uses. If that
-  sprint's epic does not exist, the row is "cannot: no sprint epic".
+  sprint's epic does not exist, the row is "cannot: no sprint epic". The push
+  holds the entry for the same reason, instead of using an older sprint's epic as
+  it does today.
 - **Status**: by the status mapping below.
-- **Story points**: copy Jira's value when it has one and it differs. Never
-  clear points.
+- **Story points**: copy Jira's value when it has one and it differs. Never clear points. The Jira field is found by its name, "Story Points"; on
+  this site it is `customfield_10004`, not the `customfield_10016` that
+  `routes/integrations.ts` reads.
 
 ## Status mapping
 
@@ -81,6 +89,8 @@ change must need no code change and no new release.
      first in-progress status. `Blocked` follows the same rule.
 - A done-category status is never written, whatever the mapping says, and a
   ticket already in one is never moved.
+- A ticket is never moved back to an earlier category: one in progress stays in
+  progress when Jira says `To Do` or `Blocked`.
 - A mapping that names a status that no longer exists falls back to rules 2 and 3
   and is flagged in Settings.
 - If the pipeline does not allow a direct move, the row is "cannot", naming the
@@ -89,12 +99,14 @@ change must need no code change and no new release.
 ## QA tickets
 
 - Trigger: a ticket in the active sprint is in a Jira status marked "needs QA
-  ticket" (default `Dev testing` and `QA Testing`) and has no ticket under the QA epic, in any status, naming its Jira key.
+  ticket" (default `Dev testing` and `QA Testing`) and has no ticket under the QA epic, in any status, naming its Jira key in its
+  title or description.
 - The new ticket: under the QA epic, type `Task`, title in the existing
   `<jira url> - <summary>` form, assigned to the configured QA owner.
 - After creation the app never changes its assignee, status or points.
 - The check runs when the app starts and every 15 minutes while it is open. It
-  searches immediately before creating.
+  searches immediately before creating. After a timed-out create it looks in the
+  QA epic only, so the dev ticket is not mistaken for the new one.
 - Off by default. Turning it on shows the tickets it would create first. One
   person on the team should have it on; two apps checking at once could create
   the same ticket twice.
@@ -107,8 +119,8 @@ A Jira key can now have a dev ticket and a QA ticket.
 - Setting "I log QA time", off by default.
 - Off: QA epic tickets are never chosen, unless assigned to you. (Today the app
   can pick the QA copy for a ticket that is not yours.)
-- On: the QA epic ticket is chosen. If there is none, it is created by the rules
-  above. General-work tickets behave as before.
+- On: the QA epic ticket is chosen. If there is none, the push creates it,
+  whatever the Jira status or sprint. General-work tickets behave as before.
 
 ## Settings
 
@@ -125,6 +137,9 @@ A "SpunMeter" section:
   shown for reference.
 
 ## Constraints
+
+- Sync and push can be run by anyone. Each searches just before creating; two
+  people creating the same ticket within the same seconds is an accepted risk.
 
 - SpunMeter is used through its MCP endpoint, as now.
 - A write that times out is never blindly repeated: search first.
