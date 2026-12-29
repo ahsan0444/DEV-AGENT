@@ -1,0 +1,139 @@
+# Sprint sync, QA tickets and SpunMeter epics
+
+Date: 2026-12-29. Status: awaiting approval.
+
+## Intent
+
+DevAgent already logs time to SpunMeter. Keeping SpunMeter tickets in step with
+Jira is still manual, and QA tickets are created by hand. This work makes the
+app do both, so people spend no time mirroring tickets and QA can log time on
+their own copy.
+
+## Goals
+
+1. One screen that shows a sprint's Jira tickets beside their SpunMeter tickets,
+   and syncs missing tickets, story points and status in one click.
+2. QA copies under the `QA Testing` epic, created automatically when a Jira
+   ticket reaches `Dev testing`.
+3. QA people can log time on the QA copy through the app.
+4. SpunMeter epics selectable in Settings.
+
+## Non-goals
+
+- No change to Basecamp sync or its settings. Basecamp is removed only when the
+  user says so.
+- No sync from SpunMeter back to Jira. Jira is never written.
+- No syncing while the app is closed.
+- The other enhancement ideas (missing-hours warnings, resumable pushes,
+  stand-up text, timers, tray quick log) are a later design.
+
+## Anti-goals
+
+- Duplicate tickets. The team and clients see them.
+- Changing anything QA owns on a QA ticket after it is created.
+- Marking a ticket `Done`.
+
+## Approaches considered
+
+| Approach | Trade-off |
+|---|---|
+| A. Manual sync with preview; QA tickets automatic (**chosen**) | One click per sync, nothing unexpected appears. |
+| B. Everything syncs in the background | Less clicking, but wrong tickets appear unnoticed and clients can see them. |
+| C. Scheduled job outside the app | Runs with the app closed, but needs hosting and shared tokens. |
+
+## Sprint sync screen
+
+A new page in the app.
+
+- Sprint selector, defaulting to the active Jira sprint. The sprint is chosen by
+  its Jira sprint id, never `openSprints()`, which matches old unclosed sprints.
+- Lists every ticket in the sprint, with a "mine only" filter. General-work
+  tickets (the `Sprint Tickets` setting) are left out.
+- Columns: ticket, Jira status, SpunMeter status, Jira points, SpunMeter points,
+  planned action (create, update, nothing, cannot).
+- "Sync" opens nothing new: the table is the preview. The button states the
+  counts, for example "Create 4, update 9". It acts on the rows currently shown.
+- Each row reports its own result. A failure does not stop the others. Running
+  sync again only does what is still different.
+
+### What sync writes
+
+- **Create** a missing ticket under `sNNN Sprint Tasks` or `sNNN Sprint Bugs`,
+  with the same title format and assignee rule the push already uses. If that
+  sprint's epic does not exist, the row is "cannot: no sprint epic".
+- **Status**: by the status mapping below.
+- **Story points**: copy Jira's value when it has one and it differs. Never
+  clear points.
+
+## Status mapping
+
+SpunMeter has three statuses today and will get a longer pipeline later. That
+change must need no code change and no new release.
+
+- SpunMeter statuses and their categories (todo, in progress, done) are read from
+  the project on each sync. No SpunMeter status name is written into the code,
+  including the existing `Done` checks, which move to the done category.
+- Each Jira status maps to a SpunMeter status, chosen in this order:
+  1. the user's choice in Settings;
+  2. a SpunMeter status with the same name, ignoring case and spaces, so a new
+     `Dev testing` column is used as soon as it exists;
+  3. by category: Jira "To Do" to the first todo status, Jira "In Progress" to the
+     first in-progress status. `Blocked` follows the same rule.
+- A done-category status is never written, whatever the mapping says, and a
+  ticket already in one is never moved.
+- A mapping that names a status that no longer exists falls back to rules 2 and 3
+  and is flagged in Settings.
+- If the pipeline does not allow a direct move, the row is "cannot", naming the
+  moves that are allowed. The app does not walk a ticket through several columns.
+
+## QA tickets
+
+- Trigger: a ticket in the active sprint is in a Jira status marked "needs QA
+  ticket" (default `Dev testing` and `QA Testing`) and has no ticket under the QA epic, in any status, naming its Jira key.
+- The new ticket: under the QA epic, type `Task`, title in the existing
+  `<jira url> - <summary>` form, assigned to the configured QA owner.
+- After creation the app never changes its assignee, status or points.
+- The check runs when the app starts and every 15 minutes while it is open. It
+  searches immediately before creating.
+- Off by default. Turning it on shows the tickets it would create first. One
+  person on the team should have it on; two apps checking at once could create
+  the same ticket twice.
+- Each creation is listed in the app, so nothing appears silently.
+
+## Which ticket gets the time
+
+A Jira key can now have a dev ticket and a QA ticket.
+
+- Setting "I log QA time", off by default.
+- Off: QA epic tickets are never chosen, unless assigned to you. (Today the app
+  can pick the QA copy for a ticket that is not yours.)
+- On: the QA epic ticket is chosen. If there is none, it is created by the rules
+  above. General-work tickets behave as before.
+
+## Settings
+
+A "SpunMeter" section:
+
+- Status mapping: one row per Jira status, with its SpunMeter status (default
+  "automatic") and a "needs QA ticket" box. Both lists are read live.
+- QA epic: picker, default `QA Testing`.
+- QA owner: picker of project members, default Hamed Farouk.
+- Automatic QA tickets: on or off.
+- I log QA time: on or off.
+- Standing epics: pick epics such as `Miscellaneous Activities`. A ticket found
+  there takes time whatever its status. Sprint epics stay automatic and are
+  shown for reference.
+
+## Constraints
+
+- SpunMeter is used through its MCP endpoint, as now.
+- A write that times out is never blindly repeated: search first.
+- Each person uses their own SpunMeter and Jira tokens.
+- Development and testing use a copy of the database. Tests that would create or
+  change real SpunMeter tickets use a fake endpoint; real writes need the user's
+  approval.
+
+## Left to the builder
+
+Page layout, request batching, caching, how status and points are read in bulk,
+and whether the automatic check runs in the server or the UI.
