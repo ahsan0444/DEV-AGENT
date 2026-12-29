@@ -39,6 +39,15 @@ export function sprintItem(key: string): SprintItem | undefined {
   });
 }
 
+/** The item typed by its name rather than its key. */
+export const itemNamed = (text: string) => sprintItems.find(i => i.name.toLowerCase() === text.trim().toLowerCase());
+
+/** Items a ticket search should offer: Jira knows nothing of their names. */
+export function itemsMatching(query: string): SprintItem[] {
+  const q = query.trim().toLowerCase();
+  return sprintItems.filter(i => i.name.toLowerCase().includes(q) || i.ticket.toLowerCase().includes(q) || sprintItem(q) === i);
+}
+
 export const asJiraKey = (key: string) => sprintItem(key)?.ticket ?? key;
 
 export function isManagementItem(title: string, item: SprintItem = sprintItems[0]) {

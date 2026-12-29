@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reconcile, type LocalRow, type RemoteRow } from "../src/lib/reconcile.ts";
-import { isManagementItem, setSprintConfig, sprintAt, sprintItems } from "../src/lib/sprint.ts";
+import { isManagementItem, itemNamed, itemsMatching, setSprintConfig, sprintAt, sprintItems } from "../src/lib/sprint.ts";
 import { hold, isHeld } from "../src/lib/sending.ts";
 
 const local = (ticketId: string, durationHours: number, over: Partial<LocalRow> = {}): LocalRow =>
@@ -47,4 +47,11 @@ test("an entry stays held until everyone holding it lets go", () => {
   assert.equal(isHeld(1), true);
   b();
   assert.equal(isHeld(1), false);
+});
+
+test("general work is found by its name or key, however it is typed", () => {
+  assert.equal(itemNamed("sprint management")?.ticket, "OMGXI-6874");
+  assert.equal(itemNamed("Sprint")?.ticket, undefined);
+  for (const typed of ["sprint", "manage", "6874", "OMG-6874"]) assert.equal(itemsMatching(typed).length, 1, typed);
+  assert.equal(itemsMatching("OMGXI-1234").length, 0);
 });

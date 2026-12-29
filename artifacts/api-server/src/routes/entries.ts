@@ -34,7 +34,7 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
-import { asJiraKey, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
+import { asJiraKey, itemNamed, sprintItems, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
 import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket, unescapeXml } from "../lib/dispatch.js";
@@ -66,7 +66,8 @@ function calcDuration(start: string, end: string): number {
  *   "OMGXI 9263"    → "OMGXI-9263"  (space only, no dash — inserts dash)
  */
 function normalizeTicketId(raw: string): string {
-  return raw.trim().toUpperCase()
+  // "Sprint management" typed as the ticket means its key.
+  return (itemNamed(raw)?.ticket ?? raw).trim().toUpperCase()
     .replace(/\s*-\s*/g, "-")                      // normalize spaces around any dash
     .replace(/^([A-Z]+)\s+(\d+)$/, "$1-$2");       // OMGXI 9263 → OMGXI-9263
 }
@@ -555,6 +556,13 @@ router.get("/recent-tickets", async (req, res) => {
         recent.push(row.ticketId);
         last[row.ticketId] = row.description;
       }
+    }
+
+    // General work is always one pick away, used this week or not.
+    for (const item of sprintItems) {
+      if (recent.slice(0, 6).includes(item.ticket)) continue;
+      recent.splice(5, 0, item.ticket);
+      last[item.ticket] ??= item.name;
     }
 
     res.json({ tickets: recent, last });

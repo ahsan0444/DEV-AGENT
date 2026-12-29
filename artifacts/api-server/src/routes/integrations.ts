@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { storyPointsField } from "../lib/jira";
-import { SPRINT_FIELDS, sprintItem, sprintName } from "../lib/sprint";
+import { SPRINT_FIELDS, itemsMatching, sprintItem, sprintName } from "../lib/sprint";
 import axios from "axios";
 import { getCredential } from "../lib/credentials.js";
 
@@ -81,7 +81,9 @@ router.get("/jira/search", async (req, res) => {
     }
 
     // Jira's ticket under a sprint item's key is unrelated, so the item's name is shown.
-    res.json(Array.from(ticketMap.values()).slice(0, 20).map(t => ({ ...t, summary: sprintItem(t.key)?.name ?? t.summary })));
+    const items = itemsMatching(query).map(i => ({ key: i.ticket, summary: i.name, status: "", issueType: "" }));
+    const rest = Array.from(ticketMap.values()).filter(t => !sprintItem(t.key));
+    res.json([...items, ...rest].slice(0, 20));
   } catch (err: unknown) {
     req.log.error(err);
     const msg = err instanceof Error ? err.message : "Jira search failed";
