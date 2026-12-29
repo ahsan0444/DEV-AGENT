@@ -274,6 +274,21 @@ export async function findQaEpic(call: Call): Promise<string | undefined> {
   return reply.issues?.find(i => i.title.trim().toLowerCase() === "qa testing")?.key;
 }
 
+/** Where a board without sprints keeps its tickets. */
+export type Place = { tasksEpic?: string; bugsEpic?: string; scope: string[] };
+
+/** The CMS board's epics: the ones picked in Settings, else found by their names. */
+export async function cmsPlace(call: Call, chosen: { cmsTasksEpic?: string; cmsBugsEpic?: string; cmsAlpacaEpic?: string }): Promise<Place> {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    query: `project = ${PROJECT} AND type = Epic AND text ~ "FE"`, status: "any", limit: 100,
+  });
+  const named = (title: string) => reply.issues?.find(i => i.title.trim().toLowerCase() === title)?.key;
+  const tasksEpic = chosen.cmsTasksEpic || named("fe cms tasks");
+  const bugsEpic = chosen.cmsBugsEpic || named("fe cms bugs");
+  const alpaca = chosen.cmsAlpacaEpic || named("fe alpaca tasks");
+  return { tasksEpic, bugsEpic, scope: [tasksEpic, bugsEpic, alpaca].filter((k): k is string => !!k) };
+}
+
 /**
  * Sprint epics are named like "s207 Sprint Bugs". A ticket in a sprint goes
  * under that sprint's epic or nowhere; one in no sprint takes the newest open one.

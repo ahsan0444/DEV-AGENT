@@ -2,15 +2,16 @@
 import { Router, type Response } from "express";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
-import { jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
+import { jiraOpenTickets, jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
 import { sprintItem } from "../lib/sprint";
 import { configSchema, loadConfig, readSetting, writeSetting, turn, type SpunmeterConfig } from "../lib/sprint-config";
 import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../lib/sprint-sync";
-import { connect, findQaEpic, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
+import { cmsPlace, connect, findQaEpic, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
 import { needsQa, parseStatuses } from "../lib/status";
 
 const router = Router();
 const CREATED = "spunmeterQaCreated";
+const CMS = 0;
 
 async function client(): Promise<Call> {
   const token = await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
@@ -22,13 +23,13 @@ const project = (call: Call) =>
   call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false });
 
 async function context(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
-  const [{ statuses }, me, qaEpic, scope] = await Promise.all([
-    project(call), whoName(call), cfg.qaEpic || findQaEpic(call), searchScope(call, cfg),
+  const [{ statuses }, me, qaEpic, scope, cms] = await Promise.all([
+    project(call), whoName(call), cfg.qaEpic || findQaEpic(call), searchScope(call, cfg), cmsPlace(call, cfg),
   ]);
   const parsed = parseStatuses(statuses);
   // Guessing without them could reopen or close tickets.
   if (!parsed.length) throw new Error("Could not read SpunMeter's statuses");
-  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, scope, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
+  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, scope, boards: cfg.cmsProject ? { [cfg.cmsProject]: cms } : {}, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
 }
 
 // One screen asks in batches, so the Jira list is kept for a minute.
@@ -37,7 +38,9 @@ async function ticketsOf(sprint: number, fresh = false): Promise<Ticket[]> {
   const hit = cache.get(sprint);
   if (!fresh && hit && Date.now() - hit.at < 60_000) return hit.tickets;
   // General work has its own item per sprint, which is the TL's to create.
-  const tickets = (await jiraSprintTickets(sprint)).filter(t => !sprintItem(t.key));
+  // Sprint 0 stands for the CMS board, which has none.
+  const found = sprint === CMS ? await jiraOpenTickets((await loadConfig()).cmsProject) : await jiraSprintTickets(sprint);
+  const tickets = found.filter(t => !sprintItem(t.key));
   cache.set(sprint, { at: Date.now(), tickets });
   return tickets;
 }
@@ -68,7 +71,7 @@ router.get("/options", async (req, res) => {
     const [info, epics, jira] = await Promise.all([
       project(call),
       call<{ epics: { key: string; title: string }[] }>("list_epics", { project: PROJECT }),
-      jiraStatuses(),
+      jiraStatuses((await loadConfig()).cmsProject),
     ]);
     res.json({
       spunStatuses: parseStatuses(info.statuses),
@@ -84,7 +87,8 @@ router.get("/options", async (req, res) => {
 
 router.get("/sprints", async (req, res) => {
   try {
-    res.json({ sprints: await jiraSprints() });
+    const board = (await loadConfig()).cmsProject ? [{ id: CMS, name: "CMS board (open)", active: false }] : [];
+    res.json({ sprints: [...await jiraSprints(), ...board] });
   } catch (err) {
     req.log.error(err);
     fail(res, err);
@@ -93,7 +97,7 @@ router.get("/sprints", async (req, res) => {
 
 router.get("/tickets", async (req, res) => {
   const sprint = Number(req.query.sprint);
-  if (!Number.isInteger(sprint) || sprint <= 0) return res.status(400).json({ error: "Invalid sprint" });
+  if (!req.query.sprint || !Number.isInteger(sprint) || sprint < 0) return res.status(400).json({ error: "Invalid sprint" });
   try {
     res.json({ tickets: await ticketsOf(sprint, true) });
   } catch (err) {
@@ -102,7 +106,7 @@ router.get("/tickets", async (req, res) => {
   }
 });
 
-const batch = z.object({ sprint: z.number().int().positive(), keys: z.array(z.string()).min(1).max(20) });
+const batch = z.object({ sprint: z.number().int().nonnegative(), keys: z.array(z.string()).min(1).max(20) });
 
 /** Looks at, or syncs, a few tickets; each answers for itself. */
 async function each(call: Call, ctx: Ctx, tickets: Ticket[], run: typeof apply) {

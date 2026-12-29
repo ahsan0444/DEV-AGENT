@@ -20,12 +20,14 @@ const category = (status: any): Category =>
   status?.statusCategory?.key === "done" ? "done" : status?.statusCategory?.key === "new" ? "todo" : "in_progress";
 
 /** Every status a ticket of this project can be in. */
-export async function jiraStatuses() {
+export async function jiraStatuses(board?: string) {
   const { base, options } = await jiraApi();
-  const reply = await axios.get(`${base}/rest/api/3/project/${project()}/statuses`, options);
   const all = new Map<string, { name: string; category: Category }>();
-  for (const type of reply.data ?? []) {
-    for (const s of type.statuses ?? []) all.set(s.name, { name: s.name, category: category(s) });
+  for (const key of [project(), board].filter(Boolean)) {
+    const reply = await axios.get(`${base}/rest/api/3/project/${key}/statuses`, options);
+    for (const type of reply.data ?? []) {
+      for (const s of type.statuses ?? []) all.set(s.name, { name: s.name, category: category(s) });
+    }
   }
   return [...all.values()];
 }
@@ -43,15 +45,24 @@ async function search(jql: string, fields: string) {
   return issues;
 }
 
-/** Everything in one sprint, shaped for syncing. */
-export async function jiraSprintTickets(sprintId: number) {
-  const { base, options } = await jiraApi();
-  // The story point field's id differs between sites, so it is found by name.
+/** The story point field's id differs between sites, so it is found by name. */
+export async function storyPointsField(base: string, options: object): Promise<string | undefined> {
   const fields = await axios.get(`${base}/rest/api/3/field`, options);
-  const pointsField: string | undefined = fields.data?.find((f: any) => /^story points$/i.test(f.name))?.id;
+  return fields.data?.find((f: any) => /^story points$/i.test(f.name))?.id;
+}
+
+/** Everything in one sprint, shaped for syncing. */
+export const jiraSprintTickets = (sprintId: number) => jiraTickets(`sprint = ${sprintId}`);
+
+/** A board without sprints: whatever isn't finished. */
+export const jiraOpenTickets = (project: string) => jiraTickets(`project = ${JSON.stringify(project)} AND statusCategory != Done`);
+
+async function jiraTickets(where: string) {
+  const { base, options } = await jiraApi();
+  const pointsField = await storyPointsField(base, options);
   const [issues, mine] = await Promise.all([
-    search(`sprint = ${sprintId} ORDER BY key`, ["summary", "issuetype", "status", SPRINT_FIELDS, pointsField].filter(Boolean).join(",")),
-    search(`sprint = ${sprintId} AND assignee WAS currentUser()`, "key"),
+    search(`${where} ORDER BY key`, ["summary", "issuetype", "status", SPRINT_FIELDS, pointsField].filter(Boolean).join(",")),
+    search(`${where} AND assignee WAS currentUser()`, "key"),
   ]);
   const my = new Set(mine.map(i => i.key));
   return issues.map(i => {

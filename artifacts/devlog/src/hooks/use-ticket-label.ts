@@ -9,5 +9,5 @@ export function useTicketLabel() {
       return [key.trim().toUpperCase(), label.join("=").trim()] as const;
     }),
   );
-  return (ticketId: string) => labels.get(ticketId.toUpperCase()) || undefined;
+  return (ticketId = "") => labels.get(ticketId.toUpperCase()) || undefined;
 }

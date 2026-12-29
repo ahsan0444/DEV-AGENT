@@ -15,6 +15,7 @@ import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from "date-f
 import { Layout } from "@/components/layout";
 import { useGetAnalytics } from "@workspace/api-client-react/src/generated/api";
 import { useAppSettings } from "@/hooks/use-app-settings";
+import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -40,7 +41,7 @@ function SummaryCard({ label, value, sub, icon }: { label: string; value: string
         <span className="text-muted-foreground/50 shrink-0">{icon}</span>
       </div>
       <div>
-        <span title={String(value)} className="block truncate text-[22px] font-semibold text-foreground font-mono tabular-nums leading-8">{value}</span>
+        <span title={String(value)} className={`block truncate ${value.length > 9 ? "text-base" : "text-[22px]"} font-semibold text-foreground font-mono tabular-nums leading-8`}>{value}</span>
         {sub && <p className="mt-2 text-xs text-muted-foreground/70">{sub}</p>}
       </div>
     </div>
@@ -97,6 +98,7 @@ export default function AnalyticsPage() {
     return format(startOfMonth(d), "MMMM yyyy");
   })();
 
+  const labelOf = useTicketLabel();
   const topTicket = data?.byTicket?.[0];
   const avgDaily = data && data.byDay.length > 0
     ? data.totalHours / data.byDay.filter(d => (d.hours ?? 0) > 0).length || 0
@@ -188,7 +190,7 @@ export default function AnalyticsPage() {
               <SummaryCard
                 label="Top Ticket"
                 value={topTicket?.ticket ?? "—"}
-                sub={topTicket ? `${(topTicket.hours ?? 0).toFixed(1)}h logged` : "no entries yet"}
+                sub={topTicket ? `${(topTicket.hours ?? 0).toFixed(1)}h ${labelOf(topTicket.ticket) ?? "logged"}` : "no entries yet"}
                 icon={<Tag className="w-5 h-5" />}
               />
               <SummaryCard
@@ -250,7 +252,10 @@ export default function AnalyticsPage() {
                   return byTicket.map((t, i) => (
                     <div key={t.ticket} className="space-y-1">
                       <div className="flex justify-between items-end gap-2">
-                        <span className="font-mono text-xs text-foreground truncate">{t.ticket}</span>
+                        <span className="text-xs truncate">
+                          <span className="font-mono text-foreground">{t.ticket}</span>
+                          {labelOf(t.ticket) && <span className="ml-2 text-muted-foreground">{labelOf(t.ticket)}</span>}
+                        </span>
                         <span className="font-mono text-xs text-muted-foreground shrink-0">{(t.hours ?? 0).toFixed(1)}h</span>
                       </div>
                       <div className="w-full bg-muted h-2 rounded-full overflow-hidden">

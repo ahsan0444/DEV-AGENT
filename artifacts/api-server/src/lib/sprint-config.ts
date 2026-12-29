@@ -11,6 +11,11 @@ export const configSchema = z.object({
   bugsEpic: issueKey.default(""),
   qaEpic: issueKey.default(""),
   searchEpics: z.array(z.string().regex(/^[A-Z]+-\d+$/)).max(30).default([]),
+  // The CMS board has no sprints: its tickets live in their own epics.
+  cmsProject: z.string().regex(/^([A-Z][A-Z0-9]*)?$/).default("OMGCMS"),
+  cmsTasksEpic: issueKey.default(""),
+  cmsBugsEpic: issueKey.default(""),
+  cmsAlpacaEpic: issueKey.default(""),
   qaOwner: z.string().trim().min(1).max(200).default("Hamed Farouk"),
   autoQa: z.boolean().default(false),
   logQa: z.boolean().default(false),

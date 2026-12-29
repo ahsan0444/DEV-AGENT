@@ -310,17 +310,6 @@ function GapRow({ startTime, endTime, minutes, onLog }: { startTime: string; end
 // Main DailyLog page
 // ─────────────────────────────────────────────────────────
 
-// Ticks its own 1s interval in isolation, so the whole page doesn't
-// re-render every second just to update this one string.
-function LiveClock() {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return <>{format(now, "HH:mm:ss")}</>;
-}
-
 export default function DailyLog() {
   const { toast } = useToast();
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
@@ -378,7 +367,7 @@ export default function DailyLog() {
   const [draftDayOpen, setDraftDayOpen] = useState(false);
 
   // Minute-granularity clock for workdayStatus below — that only ever compares
-  // hour/minute, so ticking it every second (like the header's LiveClock)
+  // hour/minute, so ticking it every second 
   // would re-render the whole page 60x more often than the value can change.
   const [currentMinute, setCurrentMinute] = useState(() => new Date());
   useEffect(() => {
@@ -615,34 +604,66 @@ export default function DailyLog() {
           {/* ─ Header ─ */}
           <header className="relative shrink-0 border-b border-border bg-background/80 backdrop-blur-md">
 
-            {/* ── Top utility bar — slim, matches the Stitch app bar ── */}
-            <div className="h-12 pl-12 pr-3 lg:pl-4 flex items-center gap-2 min-w-0 border-b border-border/60">
-              <div className="hidden md:flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
-                {/* Live clock */}
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-muted/30 border border-border shrink-0">
-                  <Clock className="w-3 h-3 text-muted-foreground/60" />
-                  <span className="font-mono text-xs text-muted-foreground tracking-widest tabular-nums">
-                    <LiveClock />
-                  </span>
+            {/* ── Date Header row — date nav + Today badge (left), Total Time + Add Entry + Dispatch (right) ── */}
+            <div className="h-16 pl-12 pr-3 lg:pl-4 flex items-center justify-between gap-3 min-w-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center bg-muted/30 border border-border rounded-lg overflow-hidden shrink-0">
+                  <Button
+                    variant="ghost" size="icon"
+                    className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-r border-border"
+                    onClick={prevDay}
+                    aria-label="Previous day"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </Button>
+                  <button
+                    onClick={goToday}
+                    className="px-3 h-9 flex items-center gap-1.5 hover:bg-accent/40 transition-colors"
+                    title="Click to jump to today"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
+                    <span className="font-mono text-sm font-semibold tracking-tight hidden sm:block">
+                      {format(currentDate, "dd MMM yyyy")}
+                    </span>
+                    <span className="font-mono text-sm font-semibold sm:hidden">
+                      {format(currentDate, "dd/MM")}
+                    </span>
+                  </button>
+                  <Button
+                    variant="ghost" size="icon"
+                    className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-l border-border"
+                    onClick={nextDay}
+                    aria-label="Next day"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Button>
                 </div>
+                {isViewingToday && (
+                  <span className="hidden xl:inline-block text-primary bg-primary/10 px-2 py-1 rounded font-mono text-[10px] uppercase tracking-wider font-bold shrink-0">
+                    Today
+                  </span>
+                )}
               </div>
 
-              {/* ── RIGHT: icon-only utility actions ── */}
-              <div className="flex items-center gap-0.5 ml-auto shrink-0">
-                <TooltipProvider delayDuration={200}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        onClick={() => openNewEntry()}
-                        className="text-muted-foreground hover:text-foreground transition-colors rounded-full p-1.5 hover:bg-accent/40"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="text-xs">New entry <kbd className="ml-1 px-1 py-0.5 rounded bg-muted/30 font-mono text-[9px]">N</kbd></TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  onClick={() => openNewEntry()}
+                  variant="outline"
+                  className="border-border bg-transparent hover:bg-muted/30 text-foreground h-9 px-2.5 sm:px-3.5 text-xs font-medium gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span className="hidden xl:inline">Add Entry</span>
+                  <span className="sr-only xl:hidden">Add Entry</span>
+                </Button>
+                <Button
+                  onClick={() => setSubmitModalOpen(true)}
+                  disabled={localEntries.length === 0 || entriesError}
+                  className="bg-primary hover:bg-primary-border text-primary-foreground h-9 px-3.5 text-xs font-semibold gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Dispatch</span>
+                </Button>
+                <div className="flex items-center gap-0.5 shrink-0">
                 {/* More actions — was 5 identically-styled unlabeled icons (6 after
                     adding weekly summary), distinguishable only by hover tooltip.
                     Consolidated into one labelled menu. */}
@@ -742,67 +763,7 @@ export default function DailyLog() {
                     <TooltipContent className="text-xs">{rightPanelOpen ? "Hide panel" : "Show panel"}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
-              </div>
-            </div>
-
-            {/* ── Date Header row — date nav + Today badge (left), Total Time + Add Entry + Dispatch (right) ── */}
-            <div className="h-16 px-4 flex items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex items-center bg-muted/30 border border-border rounded-lg overflow-hidden shrink-0">
-                  <Button
-                    variant="ghost" size="icon"
-                    className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-r border-border"
-                    onClick={prevDay}
-                    aria-label="Previous day"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </Button>
-                  <button
-                    onClick={goToday}
-                    className="px-3 h-9 flex items-center gap-1.5 hover:bg-accent/40 transition-colors"
-                    title="Click to jump to today"
-                  >
-                    <Calendar className="w-3.5 h-3.5 text-primary shrink-0" />
-                    <span className="font-mono text-sm font-semibold tracking-tight hidden sm:block">
-                      {format(currentDate, "dd MMM yyyy")}
-                    </span>
-                    <span className="font-mono text-sm font-semibold sm:hidden">
-                      {format(currentDate, "dd/MM")}
-                    </span>
-                  </button>
-                  <Button
-                    variant="ghost" size="icon"
-                    className="h-9 w-9 text-muted-foreground hover:text-foreground rounded-none border-l border-border"
-                    onClick={nextDay}
-                    aria-label="Next day"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </Button>
                 </div>
-                {isViewingToday && (
-                  <span className="hidden xl:inline-block text-primary bg-primary/10 px-2 py-1 rounded font-mono text-[10px] uppercase tracking-wider font-bold shrink-0">
-                    Today
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 sm:gap-4 shrink-0">
-                <Button
-                  onClick={() => openNewEntry()}
-                  variant="outline"
-                  className="border-border bg-transparent hover:bg-muted/30 text-foreground h-9 px-2.5 sm:px-3.5 text-xs font-medium gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5 sm:hidden" />
-                  <span className="hidden sm:inline">Add Entry</span>
-                </Button>
-                <Button
-                  onClick={() => setSubmitModalOpen(true)}
-                  disabled={localEntries.length === 0 || entriesError}
-                  className="bg-primary hover:bg-primary-border text-primary-foreground h-9 px-3.5 text-xs font-semibold gap-1.5"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Dispatch</span>
-                </Button>
               </div>
             </div>
 
@@ -849,14 +810,6 @@ export default function DailyLog() {
                   <span className="text-[10px] text-muted-foreground hidden sm:inline">
                     Press <kbd className="px-1.5 py-0.5 rounded bg-muted/30 border border-border font-mono text-[9px]">N</kbd> for new entry
                   </span>
-                  <Button
-                    onClick={() => openNewEntry()}
-                    variant="outline"
-                    size="sm"
-                    className="border-border bg-muted/30 hover:bg-accent/40 text-foreground h-8 text-xs"
-                  >
-                    <Plus className="w-3.5 h-3.5 mr-1" /> Add Entry
-                  </Button>
                 </div>
               </div>
 

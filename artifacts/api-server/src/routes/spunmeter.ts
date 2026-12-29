@@ -11,7 +11,7 @@ import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
 import { loadConfig, turn, type SpunmeterConfig } from "../lib/sprint-config";
 import { ensureQa, notMine } from "../lib/sprint-sync";
 import {
-  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, findQaEpic, qaCopies, searchScope, pickIssue, PROJECT, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, cmsPlace, findQaEpic, qaCopies, searchScope, pickIssue, PROJECT, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
 
 const router = Router();
@@ -93,6 +93,8 @@ async function issueFor(
 ) {
   // Time logged on a SpunMeter key itself needs no looking up.
   if (ticket.toUpperCase().startsWith(`${PROJECT}-`)) return ticket.toUpperCase();
+  const board = await boardFor(call, cfg, ticket);
+  if (board) scope = board.scope;
   if (cfg.logQa) {
     if (!qaEpic) throw new Error("SpunMeter has no QA Testing epic; pick one in Settings");
     const copies = await qaCopies(call, qaEpic, ticket);
@@ -104,6 +106,9 @@ async function issueFor(
 const qaTicket = (call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, me: string, ticket: string, title: string) =>
   ensureQa(call, { statuses: [], map: {}, me, qaEpic, qaOwner: cfg.qaOwner },
     { key: ticket, title, jiraStatus: { name: "", category: "in_progress" }, sprint: "", isBug: false, isEpic: false, mine: false }, false);
+
+const boardFor = async (call: Call, cfg: SpunmeterConfig, ticket: string) =>
+  cfg.cmsProject && ticket.toUpperCase().startsWith(`${cfg.cmsProject}-`) ? cmsPlace(call, cfg) : undefined;
 
 async function managementIssue(call: Call, sprint: number | undefined, item: SprintItem) {
   if (!sprint) throw new Error("no sprint covers that date");
@@ -223,7 +228,7 @@ router.post("/push", async (req, res) => {
     const cfg = await loadConfig();
     const qaEpic = cfg.qaEpic || await findQaEpic(call);
     const scope = await searchScope(call, cfg);
-    const mode = cfg.logQa ? "qa" : `dev ${scope.join()}`;
+    const mode = cfg.logQa ? "qa" : `dev ${scope.join()} ${cfg.cmsProject} ${cfg.cmsTasksEpic} ${cfg.cmsBugsEpic} ${cfg.cmsAlpacaEpic}`;
     const issues = new Map<string, string | undefined>();
     const failed = new Map<string, string>();
     const isGeneral = (e: LocalRow) => !!sprintItem(e.ticketId);
@@ -266,10 +271,15 @@ router.post("/push", async (req, res) => {
         if (cfg.logQa) {
           issue = (await qaTicket(call, cfg, qaEpic, me, ticket, jira.title)).key!;
         } else {
-          const parent = await findEpic(call, jira.sprint, jira.isBug, jira.isBug ? cfg.bugsEpic : cfg.tasksEpic);
-          if (!parent) throw new Error(`no ${jira.isBug ? "Bugs" : "Tasks"} epic for ${jira.sprint || "its sprint"} yet`);
-          const skip = await notMine(call, qaEpic, ticket, me, scope);
-          const find = () => findIssue(call, ticket, me, [], async () => jira.sprint, skip, [parent, ...scope]);
+          const board = await boardFor(call, cfg, ticket);
+          // A board's ticket goes to the board's epic, never a sprint's.
+          const parent = board
+            ? (jira.isBug ? board.bugsEpic : board.tasksEpic)
+            : await findEpic(call, jira.sprint, jira.isBug, jira.isBug ? cfg.bugsEpic : cfg.tasksEpic);
+          if (!parent) throw new Error(`no ${jira.isBug ? "Bugs" : "Tasks"} epic for ${board ? "its board" : jira.sprint || "its sprint"} yet`);
+          const places = board?.scope ?? scope;
+          const skip = await notMine(call, qaEpic, ticket, me, places);
+          const find = () => findIssue(call, ticket, me, [], async () => jira.sprint, skip, [parent, ...places]);
           // The search covers recent sprints only; an older sprint's own epic is checked too.
           issue = await find() ?? await createIssue(call, {
             ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint, find,

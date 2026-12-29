@@ -125,6 +125,22 @@ fn wait_for_server(port: u16) {
     eprintln!("warning: backend didn't come up within 15s, loading window anyway");
 }
 
+/// Passed as one argument, never through a shell, so a URL cannot run anything.
+fn open_in_browser(url: &str) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    if let Err(err) = cmd.arg(url).spawn() {
+        eprintln!("warning: could not open the link: {err}");
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -185,6 +201,13 @@ fn main() {
                 .title("DevAgent")
                 .inner_size(1440.0, 900.0)
                 .min_inner_size(960.0, 640.0)
+                // A webview drops target=_blank links, so they go to the browser.
+                .on_new_window(|url, _| {
+                    if url.scheme() == "https" {
+                        open_in_browser(url.as_str());
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .build()?;
 
             Ok(())

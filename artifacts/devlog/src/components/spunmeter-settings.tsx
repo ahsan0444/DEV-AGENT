@@ -82,6 +82,11 @@ export function SpunmeterSettings() {
     });
   };
 
+  // Mirrors the server: same name, else the first of the same kind.
+  const plain = (name: string) => name.toLowerCase().replace(/\s+/g, "");
+  const picks = (jira: { name: string; category: string }) =>
+    (spunStatuses.find(s => s.category !== "done" && plain(s.name) === plain(jira.name))
+      ?? spunStatuses.find(s => s.category === jira.category && s.category !== "done"))?.name;
   const epicOptions = epics.map(e => ({ value: e.key, label: `${e.title} (${e.key})` }));
   const writable = spunStatuses.filter(s => s.category !== "done").map(s => ({ value: s.name, label: s.name }));
 
@@ -97,6 +102,16 @@ export function SpunmeterSettings() {
           <Picker label="Tasks epic" value={config.tasksEpic} onChange={v => set({ tasksEpic: v })} options={epicOptions} auto="Automatic: the sprint's Tasks epic" />
           <Picker label="Bugs epic" value={config.bugsEpic} onChange={v => set({ bugsEpic: v })} options={epicOptions} auto="Automatic: the sprint's Bugs epic" />
           <Picker label="QA epic" value={config.qaEpic} onChange={v => set({ qaEpic: v })} options={epicOptions} auto="Automatic: QA Testing" />
+        </section>
+
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">CMS board ({config.cmsProject})</h4>
+          <p className="text-[11px] text-muted-foreground">
+            These tickets have no sprint. They are looked for only in these three epics, and new ones are filed as Tasks or Bugs.
+          </p>
+          <Picker label="FE tasks epic" value={config.cmsTasksEpic} onChange={v => set({ cmsTasksEpic: v })} options={epicOptions} auto="Automatic: FE CMS tasks" />
+          <Picker label="FE bugs epic" value={config.cmsBugsEpic} onChange={v => set({ cmsBugsEpic: v })} options={epicOptions} auto="Automatic: FE CMS bugs" />
+          <Picker label="Alpaca epic" value={config.cmsAlpacaEpic} onChange={v => set({ cmsAlpacaEpic: v })} options={epicOptions} auto="Automatic: FE Alpaca tasks" />
         </section>
 
         <section className="space-y-2">
@@ -123,8 +138,14 @@ export function SpunmeterSettings() {
           </div>
         </section>
 
-        <section className="space-y-2">
-          <h4 className="text-sm font-semibold">Statuses</h4>
+        <details className="group space-y-2">
+          <summary className="cursor-pointer text-sm font-semibold rounded focus-visible:outline-2 focus-visible:outline-ring">
+            Statuses
+            <span className="ml-2 text-[11px] font-normal text-muted-foreground">
+              {Object.values(config.statusMap).some(m => m.to || m.qa !== undefined) ? "customised" : "automatic"}; QA ticket on{" "}
+              {jiraStatuses.filter(s => config.statusMap[s.name]?.qa ?? QA_DEFAULT.includes(s.name.toLowerCase())).map(s => s.name).join(", ") || "none"}
+            </span>
+          </summary>
           <p className="text-[11px] text-muted-foreground">
             Automatic uses the SpunMeter status of the same name, else the first of the same kind. Done is never set.
           </p>
@@ -133,7 +154,7 @@ export function SpunmeterSettings() {
             return (
               <div key={s.name} className="flex items-center gap-3">
                 <div className="flex-1">
-                  <Picker label={s.name} value={config.statusMap[s.name]?.to ?? ""} onChange={v => setStatus(s.name, { to: v || undefined })} options={writable} auto="Automatic" />
+                  <Picker label={s.name} value={config.statusMap[s.name]?.to ?? ""} onChange={v => setStatus(s.name, { to: v || undefined })} options={writable} auto={`Automatic (${picks(s) ?? "left as it is"})`} />
                 </div>
                 <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                   <Checkbox checked={qa} onCheckedChange={v => setStatus(s.name, { qa: v === true })} />
@@ -142,7 +163,7 @@ export function SpunmeterSettings() {
               </div>
             );
           })}
-        </section>
+        </details>
 
         <section className="space-y-2">
           <h4 className="text-sm font-semibold">QA</h4>
@@ -173,7 +194,8 @@ export function SpunmeterSettings() {
           )}
         </section>
 
-        <div className="flex justify-end">
+        <div className="sticky bottom-0 -mx-6 -mb-6 flex items-center justify-end gap-3 border-t border-border bg-card px-6 py-3">
+          {JSON.stringify(config) !== JSON.stringify(saved.data?.config) && <span className="text-xs text-amber-600 dark:text-amber-400">Unsaved changes</span>}
           <Button disabled={busy} onClick={() => save(config)}>Save SpunMeter settings</Button>
         </div>
       </CardContent>

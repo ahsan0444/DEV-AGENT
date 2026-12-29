@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { storyPointsField } from "../lib/jira";
+import { SPRINT_FIELDS, sprintName } from "../lib/sprint";
 import axios from "axios";
 import { getCredential } from "../lib/credentials.js";
 
@@ -109,12 +111,14 @@ router.get("/jira/my-tickets", async (req, res) => {
     const jql = 'assignee = currentUser() AND statusCategory != "Done" ORDER BY updated DESC';
     const url = `${cleanBase}/rest/api/3/search/jql`;
 
+    // Points are a nicety here: the list still shows without them.
+    const pointsField = await storyPointsField(cleanBase, { headers: { Authorization: `Basic ${authHeader}` }, timeout: 15_000 }).catch(() => undefined);
     const resp = await axios.post(
       url,
       {
         jql,
         maxResults: 60,
-        fields: ["summary", "status", "issuetype", "priority", "updated", "story_points", "customfield_10016", "customfield_10020", "parent"],
+        fields: ["summary", "status", "issuetype", "priority", "updated", ...(pointsField ? [pointsField] : []), ...SPRINT_FIELDS.split(","), "parent"],
       },
       {
         headers: {
@@ -133,8 +137,8 @@ router.get("/jira/my-tickets", async (req, res) => {
       issueType: issue.fields.issuetype?.name || "",
       priority: issue.fields.priority?.name || "",
       updated: issue.fields.updated,
-      storyPoints: issue.fields.story_points ?? issue.fields.customfield_10016 ?? null,
-      sprint: issue.fields.customfield_10020?.[0]?.name ?? null,
+      storyPoints: (pointsField && issue.fields[pointsField]) ?? null,
+      sprint: sprintName(issue.fields) || null,
       parentKey: issue.fields.parent?.key ?? null,
       parentSummary: issue.fields.parent?.fields?.summary ?? null,
     }));

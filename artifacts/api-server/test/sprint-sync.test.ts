@@ -100,3 +100,13 @@ test("a ticket older than the search reaches is found in its own epic, not made 
   const row = await apply(call, { ...ctx, scope: ["OA-99"] }, ticket());
   assert.deepEqual([row.issue, row.action, writes.length], ["OA-10", "none", 0]);
 });
+
+test("a CMS ticket is found in its own epics and never filed under a sprint", async () => {
+  const cms = (over = {}) => ticket({ key: "CMS-1", title: url("CMS-1"), sprint: "", points: undefined, ...over });
+  const withBoard = { ...ctx, scope: ["OA-1"], boards: { CMS: { tasksEpic: "OA-40", bugsEpic: "OA-41", scope: ["OA-40", "OA-41", "OA-42"] } } };
+  const { call, writes } = spunmeter([{ key: "OA-10", title: url("CMS-1"), parent: "OA-42", status: "In Progress" }]);
+  assert.deepEqual([(await inspect(call, withBoard, cms())).issue, writes.length], ["OA-10", 0]);
+  const made = spunmeter([]);
+  await apply(made.call, withBoard, cms({ isBug: true }));
+  assert.match(made.writes[0], /"parent":"OA-41"/);
+});
