@@ -24,6 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronLeft, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { seen } from "@/lib/sprint-api";
 
 interface BasecampSyncModalProps {
   isOpen: boolean;
@@ -34,7 +35,7 @@ interface BasecampSyncModalProps {
 
 type Range = "day" | "week" | "month";
 type Planned = { entryId: number; date: string; ticketId: string; hours: number; todo: "existing" | "new" | "logged"; assign: boolean; issue?: string };
-type DispatchReply = { error?: string; basecampPushed: number; basecampErrors: string[]; plan: Planned[] };
+type DispatchReply = { error?: string; basecampPushed: number; basecampErrors: string[]; basecampNotes?: string[]; plan: Planned[] };
 
 const STEP = { day: addDays, week: addWeeks, month: addMonths };
 
@@ -68,7 +69,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
   const [range, setRange] = useState<Range>("month");
   const [anchor, setAnchor] = useState(date);
   const [showSynced, setShowSynced] = useState(false);
-  // Rows the user ticked or unticked; missing rows start ticked.
+  // Rows the user ticked or unticked; missing rows start ticked if they name a ticket.
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [plan, setPlan] = useState<Planned[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -98,7 +99,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
   const { mutateAsync: pull } = useBasecampPull();
 
   const rows = data?.rows ?? [];
-  const isPicked = (r: BasecampSyncRow) => picked[keyOf(r)] ?? r.status === "missing";
+  const isPicked = (r: BasecampSyncRow) => picked[keyOf(r)] ?? (r.status === "missing" && !/^(misc)?$/i.test(r.ticketId.trim()));
   // A partly logged row is safe only if the unlogged entries fit in the gap, or hours get logged twice.
   const pushable = (r: BasecampSyncRow) => unsynced(r).length > 0 && (r.status === "missing" ||
     (r.status === "partial" && unsynced(r).reduce((s, l) => s + l.durationHours, 0) <= r.localHours - r.basecampHours + 0.03));
@@ -136,7 +137,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
         const r = await post<DispatchReply>("/api/entries/submit-day", { date: day, entryIds, sendEmail: false, pushToBasecamp: true, dryRun });
         total.pushed += r.basecampPushed;
         total.plan.push(...r.plan);
-        total.notes.push(...r.basecampErrors.map(n => `${day}: ${n}`));
+        total.notes.push(...[...r.basecampErrors, ...(r.basecampNotes ?? [])].map(n => `${day}: ${n}`));
       } catch (e) {
         total.notes.push(`${day}: ${errorText(e)}`);
       }
@@ -164,6 +165,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
         break;
       }
     }
+    if (!dryRun) seen.clear();
     return total;
   };
 
@@ -294,7 +296,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
                   <li key={p.entryId} className="flex gap-3 px-3 py-1.5">
                     <span className="w-14 text-muted-foreground">{format(parseISO(p.date), "d MMM")}</span>
                     <span className="font-mono font-medium">{p.ticketId}</span>
-                    <span className="text-muted-foreground">{p.issue ?? (p.todo === "new" ? "new to-do" : p.todo === "logged" ? "already logged" : "existing to-do")}{p.assign && ", assign to you"}</span>
+                    <span className="text-muted-foreground">{p.issue || (p.todo === "new" ? (spun ? "new issue" : "new to-do") : p.todo === "logged" ? "already logged" : "existing to-do")}{p.assign && ", assign to you"}</span>
                     <span className="ml-auto tabular-nums">{hours(p.hours)}</span>
                   </li>
                 ))}

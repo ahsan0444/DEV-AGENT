@@ -7,7 +7,7 @@ export type Config = {
 };
 export type QaMade = { key: string; issue?: string; at: string };
 export type Sprint = { id: number; name: string; active: boolean };
-export type Ticket = { key: string; title: string; jiraStatus: { name: string }; points?: number; mine: boolean };
+export type Ticket = { key: string; title: string; jiraStatus: { name: string; category: string }; points?: number; estimate?: number; assignee?: string; mine: boolean };
 export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
   /** The Jira values it was worked out from. */

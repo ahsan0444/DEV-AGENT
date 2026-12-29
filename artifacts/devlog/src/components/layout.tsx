@@ -301,7 +301,8 @@ export function Layout({ children }: LayoutProps) {
     const handleKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPaletteOpen(v => !v);
+        // Never on top of another dialog.
+        setPaletteOpen(v => !v && !document.querySelector('[role="dialog"], [role="alertdialog"]'));
         return;
       }
       if (e.key === "?" && !isTypingTarget(e.target)) {

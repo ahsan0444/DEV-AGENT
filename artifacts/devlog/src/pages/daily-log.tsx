@@ -21,7 +21,7 @@
 import { useIsSprintItem, useTicketLabel } from "@/hooks/use-ticket-label";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useJiraUrl } from "@/hooks/use-jira-url";
 import { format, addDays, subDays, parseISO, isToday as dateFnsIsToday } from "date-fns";
 import { useDebounceValue } from "usehooks-ts";
@@ -33,7 +33,7 @@ import { useIntegrationsHooks } from "@/hooks/use-integrations";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
-import { useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue } from "@workspace/api-client-react/src/generated/api";
+import { getGetMyJiraTicketsQueryKey, useGenerateStandup, useGenerateWeeklySummary, useGetJiraTransitions, useTransitionJiraIssue } from "@workspace/api-client-react/src/generated/api";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
@@ -47,7 +47,7 @@ import { BulkImportModal } from "@/components/bulk-import-modal";
 import { DraftDayModal } from "@/components/draft-day-modal";
 import { DayRibbon, MonthStrip } from "@/components/day-glance";
 import { TICKET_COLORS } from "@/lib/ticket-colors";
-import { ticketColors, unloggedSlots, type Slot, formatMinutes, toMinutes } from "@/lib/day-view";
+import { jiraKey, ticketColors, unloggedSlots, type Slot, formatMinutes, toMinutes } from "@/lib/day-view";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -78,6 +78,7 @@ import type { TimeEntry, JiraTicketDetail, CreateTimeEntryInput, UpdateTimeEntry
 
 function MoveTicketMenu({ ticketId }: { ticketId: string }) {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const { data, isLoading, isError } = useGetJiraTransitions(ticketId, { query: { enabled: open } });
   const { mutate: transition, isPending } = useTransitionJiraIssue();
@@ -90,7 +91,7 @@ function MoveTicketMenu({ ticketId }: { ticketId: string }) {
         <Tooltip>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/10">
+              <Button variant="ghost" size="icon" aria-label={`Move ${ticketId} in Jira`} className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/10">
                 <ArrowRightLeft className="w-3.5 h-3.5" />
               </Button>
             </DropdownMenuTrigger>
@@ -122,6 +123,7 @@ function MoveTicketMenu({ ticketId }: { ticketId: string }) {
                   {
                     onSuccess: () => {
                       toast({ title: `${ticketId} moved`, description: `Now: ${t.toStatus}` });
+                      queryClient.invalidateQueries({ queryKey: getGetMyJiraTicketsQueryKey() });
                       setOpen(false);
                     },
                     onError: (err: any) => {
@@ -174,9 +176,10 @@ interface EntryCardProps {
 function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: EntryCardProps) {
   const label = useTicketLabel();
   const spunmeter = useSpunmeter().data?.configured;
-  const jiraUrl = useJiraUrl();
-  const general = useIsSprintItem()(entry.ticketId);
-  const jira = general ? undefined : jiraUrl;
+  const jira = useJiraUrl();
+  const isSprintItem = useIsSprintItem();
+  const found = jiraKey(entry.ticketId);
+  const key = found && !isSprintItem(found) ? found : undefined;
 
   return (
     <div className="group flex gap-3 relative z-10 animate-in fade-in slide-in-from-top-1 duration-300">
@@ -200,8 +203,8 @@ function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: Entry
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="flex items-center gap-2 font-mono text-xs font-semibold text-foreground shrink-0">
               <span aria-hidden className={`w-2.5 h-2.5 rounded-sm ${TICKET_COLORS[color].fill}`} />
-              {jira ? (
-                <a href={`${jira}/browse/${entry.ticketId}`} target="_blank" rel="noreferrer" className="hover:text-primary hover:underline">{entry.ticketId}</a>
+              {jira && key ? (
+                <a href={`${jira}/browse/${key}`} target="_blank" rel="noreferrer" className="hover:text-primary hover:underline">{entry.ticketId}</a>
               ) : entry.ticketId}
             </span>
             {label(entry.ticketId) && <span className="rounded border border-border px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground shrink-0">{label(entry.ticketId)}</span>}
@@ -218,6 +221,7 @@ function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: Entry
                     <TooltipTrigger asChild>
                       <Button
                         variant="ghost" size="icon"
+                        aria-label={`Continue from ${entry.endTime}`}
                         onClick={() => onContinue(entry.endTime)}
                         className="h-7 w-7 text-primary/70 hover:text-primary hover:bg-primary/10"
                       >
@@ -228,7 +232,7 @@ function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: Entry
                   </Tooltip>
                 </TooltipProvider>
               )}
-              {!general && <MoveTicketMenu ticketId={entry.ticketId} />}
+              {key && <MoveTicketMenu ticketId={key} />}
               <Button variant="ghost" size="icon" aria-label="Edit entry" onClick={() => onEdit(entry)} className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/40">
                 <Edit2 className="w-3.5 h-3.5" />
               </Button>
@@ -389,6 +393,9 @@ export default function DailyLog() {
     myJiraTickets, isMyJiraLoading, isMyJiraError, refetchMyJira,
   } = useIntegrationsHooks(debouncedJiraSearch);
 
+  // Typed but not asked yet counts as waiting, not as nothing found.
+  const jiraWaiting = isJiraLoading || (jiraSearchTerm !== debouncedJiraSearch && jiraTickets.length === 0);
+
   // Keep local entries in sync when DB data refreshes — always sorted by start time
   useEffect(() => {
     if (entries) {
@@ -536,8 +543,10 @@ export default function DailyLog() {
   const handleDeleteEntry = async (id: number) => {
     const entry = localEntries.find(e => e.id === id);
     try {
-      await deleteEntry(id);
-      if (entry && !entry.basecampSynced && !entry.spunmeterSynced) {
+      const { warning } = (await deleteEntry(id)) as { warning?: string };
+      if (warning) {
+        toast({ title: "Entry deleted here only", description: warning, variant: "destructive" });
+      } else if (entry && !entry.basecampSynced && !entry.spunmeterSynced) {
         toast({
           title: "Entry deleted",
           action: (
@@ -618,7 +627,7 @@ export default function DailyLog() {
           <header className="relative shrink-0 border-b border-border bg-background/80 backdrop-blur-md">
 
             {/* ── Date Header row — date nav + Today badge (left), Total Time + Add Entry + Dispatch (right) ── */}
-            <div className="h-16 pl-12 pr-3 lg:pl-4 flex items-center justify-between gap-3 min-w-0">
+            <div className="h-16 pl-12 pr-3 lg:pl-4 flex items-center justify-between gap-2 xl:gap-3 min-w-0">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="flex items-center bg-muted/30 border border-border rounded-lg overflow-hidden shrink-0">
                   <Button
@@ -658,25 +667,26 @@ export default function DailyLog() {
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1 xl:gap-2 shrink-0">
                 <Button
                   onClick={() => openNewEntry()}
                   variant="outline"
-                  className="border-border bg-transparent hover:bg-muted/30 text-foreground h-9 px-2.5 sm:px-3.5 text-xs font-medium gap-1.5"
+                  className="border-border bg-transparent hover:bg-muted/30 text-foreground h-9 px-2.5 xl:px-3.5 text-xs font-medium gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span className="hidden xl:inline">Add Entry</span>
                   <span className="sr-only xl:hidden">Add Entry</span>
                 </Button>
                 {sentAt && (
-                  <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-emerald-600/40 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-400">
-                    <Check className="w-3 h-3" /> Sent {format(parseISO(sentAt), "HH:mm")}
+                  <span title={`Sent ${format(parseISO(sentAt), "HH:mm")}`} className="hidden sm:inline-flex items-center gap-1 rounded-md border border-emerald-600/40 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                    <Check className="w-3 h-3" />
+                    <span className="sr-only xl:not-sr-only">Sent {format(parseISO(sentAt), "HH:mm")}</span>
                   </span>
                 )}
                 <Button
                   onClick={() => setSubmitModalOpen(true)}
                   disabled={localEntries.length === 0 || entriesError}
-                  className="bg-primary hover:bg-primary-border text-primary-foreground h-9 px-3.5 text-xs font-semibold gap-1.5"
+                  className="bg-primary hover:bg-primary-border text-primary-foreground h-9 px-2.5 xl:px-3.5 text-xs font-semibold gap-1.5"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Dispatch</span>
@@ -967,7 +977,7 @@ export default function DailyLog() {
                   <ScrollArea className="flex-1 px-3 py-3">
                     {jiraSearchTerm.length > 2 ? (
                       /* ─ Search results ─ */
-                      isJiraLoading ? (
+                      jiraWaiting ? (
                         <div className="space-y-2">
                           <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
                           <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
@@ -1323,7 +1333,7 @@ export default function DailyLog() {
               </div>
               <ScrollArea className="flex-1 px-3 py-3">
                 {jiraSearchTerm.length > 2 ? (
-                  isJiraLoading ? (
+                  jiraWaiting ? (
                     <div className="space-y-2">
                       <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
                       <Skeleton className="h-14 w-full bg-muted/30 rounded-lg" />
@@ -1413,7 +1423,7 @@ function TicketCard({ ticket, onClick }: { ticket: Pick<JiraTicketDetail, "key" 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2 mb-0.5">
           <span className={`font-mono text-[10px] font-bold ${ticketIconColor(ticket.key)}`}>{ticket.key}</span>
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted/50 text-muted-foreground shrink-0">{ticket.status}</span>
+          {ticket.status && <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted/50 text-muted-foreground shrink-0">{ticket.status}</span>}
         </div>
         <p className="text-xs text-foreground/80 line-clamp-2 leading-snug">{ticket.summary}</p>
       </div>

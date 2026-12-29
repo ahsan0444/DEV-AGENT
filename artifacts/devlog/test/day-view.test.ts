@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  formatMinutes, monthDays, nextMissed, place, plannedEnd, ribbonWindow, ticketColors, unloggedSlots,
+  addMinutes, formatMinutes, jiraKey, monthDays, nextMissed, place, plannedEnd, ribbonWindow, ticketColors, unloggedSlots,
 } from "../src/lib/day-view.ts";
 
 // 2026-12-22 is a Tuesday, 2026-12-26 a Saturday.
@@ -75,4 +75,15 @@ test("next missed day moves forward, then wraps", () => {
 
 test("durations read naturally", () => {
   assert.deepEqual([90, 60, 25, 0].map(formatMinutes), ["1h 30m", "1h", "25m", "0m"]);
+});
+
+test("a quick duration stops at the end of the day", () => {
+  assert.equal(addMinutes("09:30", 90), "11:00");
+  assert.equal(addMinutes("23:15", 60), "23:59");
+});
+
+test("only Jira keys can be linked and moved", () => {
+  assert.equal(jiraKey("OMGXI-11237"), "OMGXI-11237");
+  assert.equal(jiraKey("OMGXI - 11237"), "OMGXI-11237");
+  for (const id of ["MISC", "", "OA-30", "OMGXI-1, OMGXI-2", "OMGXI"]) assert.equal(jiraKey(id), undefined);
 });

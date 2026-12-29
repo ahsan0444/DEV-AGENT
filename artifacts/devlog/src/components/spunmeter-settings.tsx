@@ -15,6 +15,16 @@ const AUTO = "auto";
 const PAST_REVIEW = ["devtesting", "qatesting", "readyforqa", "testing", "uat", "forrelease", "readyforrelease"];
 const QA_DEFAULT = ["dev testing", "qa testing"];
 
+const needsQa = (map: Config["statusMap"], name: string) => map[name]?.qa ?? QA_DEFAULT.includes(name.toLowerCase());
+
+/** For comparing: a status put back to its default is the same as one never touched. */
+const settled = (config?: Config) => config && JSON.stringify({
+  ...config,
+  statusMap: Object.keys(config.statusMap).sort()
+    .map(name => [name, config.statusMap[name].to || "", needsQa(config.statusMap, name)] as const)
+    .filter(([name, to, qa]) => to || qa !== needsQa({}, name)),
+});
+
 function Picker({ label, value, onChange, options, auto }: {
   label: string; value: string; onChange: (v: string) => void;
   options: { value: string; label: string }[]; auto?: string;
@@ -46,7 +56,13 @@ export function SpunmeterSettings() {
   useEffect(() => { if (saved.data) setConfig(saved.data.config); }, [saved.data]);
 
   const error = (saved.error ?? options.error) as Error | null;
-  if (error) return <p role="alert" className="text-sm text-destructive">SpunMeter settings: {error.message}</p>;
+  if (error) return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+      <span>SpunMeter settings: {error.message}</span>
+      <Button size="sm" variant="outline" disabled={saved.isFetching || options.isFetching}
+        onClick={() => { if (saved.error) saved.refetch(); if (options.error) options.refetch(); }}>Retry</Button>
+    </div>
+  );
   if (!config || !options.data) return <Skeleton className="h-40 w-full rounded-lg" />;
   const { spunStatuses, jiraStatuses, members, epics } = options.data;
   const set = (change: Partial<Config>) => setConfig({ ...config, ...change });
@@ -89,7 +105,6 @@ export function SpunmeterSettings() {
     (spunStatuses.find(s => s.category !== "done" && plain(s.name) === plain(jira.name))
       ?? (PAST_REVIEW.includes(plain(jira.name)) ? spunStatuses.find(s => s.category !== "done" && plain(s.name).includes("review")) : undefined)
       ?? spunStatuses.find(s => s.category === jira.category && s.category !== "done"))?.name;
-  const needsQa = (name: string) => config.statusMap[name]?.qa ?? QA_DEFAULT.includes(name.toLowerCase());
   const epicOptions = epics.map(e => ({ value: e.key, label: `${e.title} (${e.key})` }));
   const writable = spunStatuses.filter(s => s.category !== "done").map(s => ({ value: s.name, label: s.name }));
 
@@ -147,7 +162,7 @@ export function SpunmeterSettings() {
             <p className="text-xs text-foreground/80">Make a QA ticket when a Jira ticket reaches</p>
             <div className="flex flex-wrap gap-1.5">
               {jiraStatuses.filter(j => j.category === "in_progress").map(j => {
-                const on = needsQa(j.name);
+                const on = needsQa(config.statusMap, j.name);
                 return (
                   <button key={j.name} type="button" aria-pressed={on} onClick={() => setStatus(j.name, { qa: !on })}
                     className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>
@@ -208,7 +223,7 @@ export function SpunmeterSettings() {
         </details>
 
         <div className="sticky bottom-0 -mx-6 -mb-6 flex items-center justify-end gap-3 border-t border-border bg-card px-6 py-3">
-          {JSON.stringify(config) !== JSON.stringify(saved.data?.config) && <span className="text-xs text-amber-600 dark:text-amber-400">Unsaved changes</span>}
+          {settled(config) !== settled(saved.data?.config) && <span className="text-xs text-amber-600 dark:text-amber-400">Unsaved changes</span>}
           <Button disabled={busy} onClick={() => save(config)}>Save SpunMeter settings</Button>
         </div>
       </CardContent>

@@ -9,6 +9,7 @@
  * longer hide from each other behind tabs.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { SpunmeterSettings } from "@/components/spunmeter-settings";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -71,9 +72,14 @@ const SERVICE_META: Record<string, { label: string; icon: React.ReactNode; color
 
 // ─── Settings form schema ──────────────────────────────────────────────────────
 
+/** Comma-separated addresses, each plain or as "Name <address>". */
+const areEmails = (list = "") => list.split(",").map(part => part.trim()).filter(Boolean)
+  .every(part => z.string().email().safeParse(/<([^<>]*)>$/.exec(part)?.[1] ?? part).success);
+const BAD_EMAILS = "Use email addresses, separated by commas";
+
 const settingsSchema = z.object({
-  emailRecipients: z.string().min(1, "Email recipients are required"),
-  emailCc: z.string().optional(),
+  emailRecipients: z.string().trim().min(1, "Email recipients are required").refine(list => list.includes("@") && areEmails(list), BAD_EMAILS),
+  emailCc: z.string().optional().refine(areEmails, BAD_EMAILS),
   basecampTodoListIds: z.array(z.string()).min(1, "Pick at least one sprint list"),
   basecampPermanentListIds: z.array(z.string()).optional(),
   emailGreeting: z.string().min(1, "Greeting is required"),
@@ -84,7 +90,7 @@ const settingsSchema = z.object({
   gitReposRoot: z.string().optional(),
   sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+([\s,]+[A-Za-z]+-\d+)*[\s,]*)?$/, "Use ticket keys like OMGXI-6874, separated by commas"),
   ticketLabels: z.string().max(2000, "Too long"),
-});
+}).refine(s => s.workdayEnd > s.workdayStart, { path: ["workdayEnd"], message: "Must be after the start" });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
 
@@ -300,6 +306,7 @@ function ServiceCard({
 export default function SettingsPage() {
   const { settings, isLoading, updateSettings, isUpdating } = useAppSettings();
 
+  const queryClient = useQueryClient();
   const {
     data: servicesData,
     isLoading: servicesLoading,
@@ -753,6 +760,8 @@ export default function SettingsPage() {
         onClose={() => setConfigTarget(null)}
         onSaved={() => {
           refetchServices();
+          // "Is SpunMeter set up" is remembered; a first token must show at once.
+          queryClient.invalidateQueries({ queryKey: ["/api/spunmeter/attendance"] });
           // Keep modal open to show result — user closes manually
         }}
       />

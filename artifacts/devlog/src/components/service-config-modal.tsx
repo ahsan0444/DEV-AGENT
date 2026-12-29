@@ -73,6 +73,12 @@ interface TestResult {
   message: string;
 }
 
+/** A refused request answers with `error` instead. */
+const readResult = async (resp: Response): Promise<TestResult> => {
+  const data = await resp.json();
+  return { success: !!data.success, message: data.message ?? data.error ?? `Request failed (${resp.status})` };
+};
+
 export function ServiceConfigModal({ service, isOpen, onClose, onSaved }: ServiceConfigModalProps) {
   const serviceId = service?.id ?? "";
   const fields = SERVICE_FIELDS[serviceId] ?? [];
@@ -124,8 +130,7 @@ export function ServiceConfigModal({ service, isOpen, onClose, onSaved }: Servic
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(trimmedValues()),
       });
-      const data: TestResult = await resp.json();
-      setTestResult(data);
+      setTestResult(await readResult(resp));
     } catch {
       setTestResult({ success: false, message: "Request failed" });
     } finally {
@@ -143,16 +148,14 @@ export function ServiceConfigModal({ service, isOpen, onClose, onSaved }: Servic
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(trimmedValues()),
       });
-      const data: TestResult = await resp.json();
-      setTestResult(data);
-      if (data.success) {
-        onSaved();
-        // Keep modal open to show the success state, let user close
-      }
+      // Keep modal open to show the result, let user close
+      setTestResult(await readResult(resp));
     } catch {
       setTestResult({ success: false, message: "Save failed — check server logs" });
     } finally {
       setIsSaving(false);
+      // Credentials that don't work are kept too, so the status changes either way.
+      onSaved();
     }
   };
 

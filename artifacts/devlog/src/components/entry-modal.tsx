@@ -23,6 +23,7 @@ import type { TimeEntry, CreateTimeEntryInput, UpdateTimeEntryInput } from "@wor
 import { Clock, Tag, Plus, Sparkles, Loader2 } from "lucide-react";
 import { useSearchJiraTickets, useGetRecentTickets } from "@workspace/api-client-react/src/generated/api";
 import { useDebounce } from "@/hooks/use-debounce";
+import { addMinutes } from "@/lib/day-view";
 
 interface EntryModalProps {
   isOpen: boolean;
@@ -37,15 +38,6 @@ interface EntryModalProps {
   isSaving: boolean;
   /** Set when the last save attempt failed — shown inline, form stays as typed. */
   error?: string | null;
-}
-
-/** Adds `minutesToAdd` minutes to a HH:MM string. */
-function addMinutes(time: string, minutesToAdd: number): string {
-  const [h, m] = time.split(":").map(Number);
-  const total = h * 60 + m + minutesToAdd;
-  const newH = Math.floor(total / 60) % 24;
-  const newM = total % 60;
-  return `${String(newH).padStart(2, "0")}:${String(newM).padStart(2, "0")}`;
 }
 
 export function EntryModal({
@@ -69,7 +61,8 @@ export function EntryModal({
   // Autocomplete state
   const [ticketFocused, setTicketFocused] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
-  const ticketRef = useRef<HTMLDivElement>(null);
+  // The description a ticket filled in, replaced by the next pick unless edited.
+  const autoFilled = useRef("");
 
   // Description enhancer
   const [isEnhancing, setIsEnhancing] = useState(false);
@@ -81,7 +74,7 @@ export function EntryModal({
   const isDebouncePending = ticketId !== debouncedTicket;
 
   // Jira search — enabled when ticket field has 3+ chars
-  const { data: searchResults, isFetching: isSearchFetching } = useSearchJiraTickets(
+  const { data: searchResults, isFetching: isSearchFetching, isError: isSearchError } = useSearchJiraTickets(
     { query: debouncedTicket },
     { query: { enabled: debouncedTicket.length >= 3 && ticketFocused } }
   );
@@ -107,28 +100,18 @@ export function EntryModal({
   // Computed directly from render-time state — this used to be mirrored into its
   // own `showDropdown` state via an effect, which added a full extra render (and
   // therefore a visible frame of lag) to every keystroke and focus change.
-  const dropdownOpen = ticketFocused && (isSearching || dropdownItems.length > 0);
+  const dropdownOpen = ticketFocused && (isSearchMode || dropdownItems.length > 0);
 
   // Keep the keyboard-highlighted row in range as the result set changes.
   useEffect(() => {
     setHighlightedIndex(-1);
   }, [debouncedTicket, ticketFocused]);
 
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ticketRef.current && !ticketRef.current.contains(e.target as Node)) {
-        setTicketFocused(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
   // Reset / init form when modal opens or props change
   useEffect(() => {
     if (!isOpen) return;
     setEnhancedOnce(false);
+    autoFilled.current = initialData ? "" : prefilledDesc || "";
 
     if (initialData) {
       setStartTime(initialData.startTime);
@@ -154,27 +137,29 @@ export function EntryModal({
 
   const { toast } = useToast();
   const descRef = useRef<HTMLTextAreaElement>(null);
-  const applyQuickDuration = (minutes: number) => setEndTime(addMinutes(startTime, minutes));
+  const applyQuickDuration = (minutes: number) => { if (startTime) setEndTime(addMinutes(startTime, minutes)); };
 
   const selectDropdownItem = (item: typeof dropdownItems[0]) => {
     setTicketId(item.key);
     // Never over something already typed.
-    if (item.summary && !initialData && !description.trim()) {
-      setDescription(item.summary);
+    if (!initialData && (!description.trim() || description === autoFilled.current)) {
+      autoFilled.current = item.summary ?? "";
+      setDescription(autoFilled.current);
     }
     setTicketFocused(false);
   };
 
   const handleTicketKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!dropdownOpen || dropdownItems.length === 0) return;
+    if (!dropdownOpen || isSearching || dropdownItems.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setHighlightedIndex(i => Math.min(i + 1, dropdownItems.length - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setHighlightedIndex(i => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && highlightedIndex >= 0) {
-      e.preventDefault();
+    } else if ((e.key === "Enter" || e.key === "Tab") && highlightedIndex >= 0) {
+      // Tab picks and moves on to the next field.
+      if (e.key === "Enter") e.preventDefault();
       selectDropdownItem(dropdownItems[highlightedIndex]);
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -214,8 +199,17 @@ export function EntryModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSaving || !startTime || !endTime || !ticketId || !description || hasInvalidDuration) return;
-    onSave({ date, startTime, endTime, ticketId, description });
+    const ticket = ticketId.trim(), text = description.trim();
+    if (!ticket || !text) {
+      // Emptied, so the browser's own "fill in this field" shows on it.
+      const form = e.currentTarget as HTMLFormElement;
+      setTicketId(ticket);
+      setDescription(text);
+      setTimeout(() => form.reportValidity());
+      return;
+    }
+    if (isSaving || !startTime || !endTime || hasInvalidDuration) return;
+    onSave({ date, startTime, endTime, ticketId: ticket, description: text });
   };
 
   return (
@@ -300,15 +294,17 @@ export function EntryModal({
           {/* Ticket ID with autocomplete */}
           <div className="space-y-1.5">
             <Label htmlFor="entry-ticket" className="text-xs uppercase tracking-wider text-muted-foreground">Ticket ID</Label>
-            <div className="relative" ref={ticketRef}>
+            <div className="relative">
               <Tag className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground z-10" />
               <Input
                 id="entry-ticket"
                 placeholder="e.g. OMGXI-8771"
                 required
                 value={ticketId}
-                onChange={e => setTicketId(e.target.value.toUpperCase())}
+                onChange={e => { setTicketId(e.target.value.toUpperCase()); setTicketFocused(true); }}
                 onFocus={() => setTicketFocused(true)}
+                // After focus has moved: the dialog takes it back if the list goes mid-move.
+                onBlur={() => setTimeout(() => setTicketFocused(false))}
                 onKeyDown={handleTicketKeyDown}
                 className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono uppercase"
                 autoComplete="off"
@@ -321,6 +317,8 @@ export function EntryModal({
                 <div
                   id="ticket-dropdown-list"
                   role="listbox"
+                  // Keeps focus in the field, or the list would close before the click.
+                  onMouseDown={e => e.preventDefault()}
                   className="absolute top-full left-0 right-0 z-50 mt-1 rounded-lg border border-border bg-popover shadow-2xl overflow-hidden"
                 >
                   {!isSearchMode && (
@@ -331,6 +329,10 @@ export function EntryModal({
                   {isSearching ? (
                     <div className="px-3 py-3 flex items-center gap-2 text-xs text-muted-foreground">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" /> Searching Jira…
+                    </div>
+                  ) : isSearchError ? (
+                    <div className="px-3 py-3 text-xs text-muted-foreground">
+                      Couldn't search Jira. You can still use the ticket as typed.
                     </div>
                   ) : dropdownItems.length === 0 ? (
                     <div className="px-3 py-3 text-xs text-muted-foreground">
@@ -344,8 +346,9 @@ export function EntryModal({
                         role="option"
                         aria-selected={i === highlightedIndex}
                         type="button"
+                        tabIndex={-1}
                         onMouseEnter={() => setHighlightedIndex(i)}
-                        onMouseDown={e => { e.preventDefault(); selectDropdownItem(item); }}
+                        onClick={() => selectDropdownItem(item)}
                         className={`w-full px-3 py-2 text-left transition-colors flex items-start gap-2 ${
                           i === highlightedIndex ? "bg-accent/50" : "hover:bg-accent/40"
                         }`}

@@ -18,6 +18,7 @@ import type {
   SubmitDayInput 
 } from "@workspace/api-client-react/src/generated/api.schemas";
 import { useToast } from "@/hooks/use-toast";
+import { seen } from "@/lib/sprint-api";
 
 // Module-level stable empty array — prevents "|| []" from creating a new
 // array reference on every render, which would break useEffect dependency
@@ -58,6 +59,7 @@ export function useEntriesHooks(date: string) {
       onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
         queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
+        if (saved.spunmeterSynced || saved.spunmeterWarning) seen.clear();
         const warning = saved.spunmeterWarning ?? (saved as { basecampWarning?: string }).basecampWarning;
         toast(warning
           ? { title: "Saved here only", description: warning, variant: "destructive" }
@@ -70,17 +72,17 @@ export function useEntriesHooks(date: string) {
   });
 
   // Delete Entry Mutation — no built-in success toast; the caller (daily-log.tsx)
-  // shows one with an Undo action instead, since delete is otherwise irreversible.
+  // shows one with an Undo action or the server's warning, as only one toast fits.
   const deleteMutation = useDeleteEntry({
     mutation: {
-      onSuccess: (result) => {
-        queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
-        queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
-        const warning = (result as { warning?: string } | undefined)?.warning;
-        if (warning) toast({ title: "Deleted here only", description: warning, variant: "destructive" });
-      },
       onError: (err: any) => {
         toast({ title: "Error", description: err.message || "Failed to delete entry", variant: "destructive" });
+      },
+      // A refused delete may still have removed one side's copy.
+      onSettled: (_result, _err, { id }) => {
+        if (entriesQuery.data?.find(e => e.id === id)?.spunmeterSynced) seen.clear();
+        queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
+        queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
       }
     }
   });
@@ -91,20 +93,12 @@ export function useEntriesHooks(date: string) {
       onSuccess: (data: any) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
 
-        // Show a separate destructive toast for email failures so they're never missed
-        if (data.emailError) {
+        // One toast for both, since a second would replace the first.
+        const issues: string[] = data.basecampErrors ?? [];
+        if (data.emailError || issues.length) {
           toast({
-            title: "Email not sent",
-            description: data.emailError,
-            variant: "destructive",
-          });
-        }
-
-        // Show Basecamp-specific errors (skipped items are informational, not errors)
-        if (data.basecampErrors && data.basecampErrors.length > 0) {
-          toast({
-            title: "Basecamp issues",
-            description: data.basecampErrors.slice(0, 3).join(" · "),
+            title: [data.emailError && "Email not sent", issues.length && "Basecamp issues"].filter(Boolean).join(", "),
+            description: [data.emailError, ...issues.slice(0, 3)].filter(Boolean).join(" · "),
             variant: "destructive",
           });
         }

@@ -22,6 +22,15 @@ export function toHHMM(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
+/** HH:MM plus some minutes, never past midnight. */
+export const addMinutes = (time: string, minutes: number) => toHHMM(Math.min(toMinutes(time) + minutes, LAST_MINUTE));
+
+/** The Jira key an entry's ticket names, or undefined for MISC, SpunMeter keys and the like. */
+export function jiraKey(ticketId: string): string | undefined {
+  const key = ticketId.trim().replace(/\s*-\s*/g, "-");
+  return /^[A-Z][A-Z0-9]+-\d+$/.test(key) && !key.startsWith("OA-") ? key : undefined;
+}
+
 /** 90 → "1h 30m" */
 export function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60), m = minutes % 60;

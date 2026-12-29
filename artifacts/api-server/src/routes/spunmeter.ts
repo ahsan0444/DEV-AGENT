@@ -6,7 +6,7 @@ import { and, eq, gte, lte, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
 import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
-import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
+import { rangeOf, reconcile, type LocalRow, sameTicket } from "../lib/reconcile";
 import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
 import { loadConfig, turn, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
 import { ensureQa, followJira, notMine } from "../lib/sprint-sync";
@@ -255,7 +255,8 @@ router.post("/push", async (req, res) => {
       me_(call),
       call<{ list?: { issue?: string }[] }>("get_time_entries", { from: past, to: dates.at(-1), limit: 500 }),
     ]);
-    const safe = sendable(rows, sent).filter(l => ids.includes(l.id));
+    // Old rows spell tickets "OMGXI - 8646"; everything below needs the key itself.
+    const safe = sendable(rows, sent).filter(l => ids.includes(l.id)).map(l => ({ ...l, ticketId: sameTicket(l.ticketId) }));
     const recent = [...remote.map(r => r.issueKey), ...(history.list ?? []).map(e => (e.issue ?? "").split(" ")[0])];
 
     const cfg = await loadConfig();

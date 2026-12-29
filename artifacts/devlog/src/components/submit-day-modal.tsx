@@ -14,7 +14,8 @@ import { useGetServicesStatus } from "@workspace/api-client-react/src/generated/
 import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSpunmeter } from "@/hooks/use-spunmeter";
-import { useState, useEffect, useCallback } from "react";
+import { seen } from "@/lib/sprint-api";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -78,7 +79,7 @@ export function SubmitDayModal({
   const spunmeter = useSpunmeter().data?.configured;
   const queryClient = useQueryClient();
   const [pushToSpunmeter, setPushToSpunmeter] = useState(true);
-  const [spunResult, setSpunResult] = useState<{ pushed: number; notes: string[] } | null>(null);
+  const [spunResult, setSpunResult] = useState<{ pushed: number; notes: string[]; created?: string[] } | null>(null);
   const [phase, setPhase] = useState<Phase>("confirm");
 
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
@@ -162,9 +163,11 @@ export function SubmitDayModal({
     if (editedBody === emailPreview.body && editedSubject === emailPreview.subject) drafts.delete(date);
     else drafts.set(date, { subject: editedSubject, body: editedBody, about });
   }, [isOpen, previewDay, previewState, emailPreview, editedBody, editedSubject, date, about]);
+  // The last result outlives a change of day, so the draft to drop is the sent day's.
+  const sentDay = useRef("");
   useEffect(() => {
-    if (submitResult?.emailSent) drafts.delete(date);
-  }, [submitResult, date]);
+    if (submitResult?.emailSent) drafts.delete(sentDay.current);
+  }, [submitResult]);
 
   // Load the preview once, as soon as email sending is on — never blocks the checkbox itself.
   useEffect(() => {
@@ -205,6 +208,7 @@ export function SubmitDayModal({
   // usePreviewContent: false when dispatching without email, or explicitly without the (failed) preview.
   const dispatchNow = (usePreviewContent: boolean) => {
     setPhase("dispatching");
+    sentDay.current = date;
     setSpunResult(null);
     const ids = entries.filter(e => !e.spunmeterSynced).map(e => e.id);
     if (spunmeter && pushToSpunmeter) {
@@ -216,7 +220,7 @@ export function SubmitDayModal({
         return r.ok ? body : { pushed: 0, notes: [body.error ?? `Request failed (${r.status})`] };
       }) : Promise.resolve({ pushed: 0, notes: [] }))
         .catch(e => ({ pushed: 0, notes: [(e as Error).message] }))
-        .then(result => { setSpunResult(result); queryClient.invalidateQueries({ queryKey: ["/api/entries"] }); });
+        .then(result => { setSpunResult(result); seen.clear(); queryClient.invalidateQueries({ queryKey: ["/api/entries"] }); });
     }
     onSubmit({
       date,
@@ -230,6 +234,8 @@ export function SubmitDayModal({
     });
   };
 
+  // Worth knowing, not a problem: the dialog still closes by itself.
+  const basecampNotes = (submitResult as { basecampNotes?: string[] } | undefined)?.basecampNotes ?? [];
   const spunWaiting = !!spunmeter && pushToSpunmeter && !spunResult;
   const hasErrors = submitResult && (
     !!spunResult?.notes.length ||
@@ -238,7 +244,21 @@ export function SubmitDayModal({
   );
 
   const previewBlocksDispatch = sendEmail && previewState === "loading";
-  const canDispatch = entries.length > 0 && !previewBlocksDispatch;
+  const canDispatch = entries.length > 0 && !previewBlocksDispatch && (sendEmail || pushToBasecamp || (!!spunmeter && pushToSpunmeter));
+
+  const spunRows = (
+    <>
+      <ResultRow
+        icon={<Clock className="w-3.5 h-3.5" />}
+        label={!spunResult ? "Still logging to SpunMeter…" : `${spunResult.pushed} ${spunResult.pushed === 1 ? "entry" : "entries"} logged in SpunMeter`}
+        state={spunResult && !spunResult.notes.length ? "ok" : "warn"}
+      />
+      <div className="ml-6 space-y-1">
+        {spunResult?.created?.map(c => <p key={c} className="text-[11px] text-muted-foreground">Created {c}</p>)}
+        {spunResult?.notes.map(n => <p key={n} className="text-[11px] text-amber-600 dark:text-amber-400/80">{n}</p>)}
+      </div>
+    </>
+  );
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -274,6 +294,9 @@ export function SubmitDayModal({
               </DialogHeader>
 
               <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+                {/* Back here after a failed dispatch: what SpunMeter did still stands. */}
+                {spunResult && <section role="status" className="space-y-2.5">{spunRows}</section>}
+
                 {/* The actual entries being reviewed — not just a count */}
                 <section>
                   <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Entries to Dispatch</h4>
@@ -542,20 +565,14 @@ export function SubmitDayModal({
                         ))}
                       </div>
                     )}
+                    {basecampNotes.length > 0 && (
+                      <div className="ml-6 space-y-1">
+                        {basecampNotes.map((n, i) => <p key={i} className="text-[11px] text-muted-foreground">{n}</p>)}
+                      </div>
+                    )}
                   </>
                 )}
-                {spunmeter && pushToSpunmeter && (
-                  <>
-                    <ResultRow
-                      icon={<Clock className="w-3.5 h-3.5" />}
-                      label={spunWaiting ? "Still logging to SpunMeter…" : `${spunResult!.pushed} ${spunResult!.pushed === 1 ? "entry" : "entries"} logged in SpunMeter`}
-                      state={spunResult && !spunResult.notes.length ? "ok" : "warn"}
-                    />
-                    <div className="ml-6 space-y-1">
-                      {spunResult?.notes.map(n => <p key={n} className="text-[11px] text-amber-600 dark:text-amber-400/80">{n}</p>)}
-                    </div>
-                  </>
-                )}
+                {spunmeter && pushToSpunmeter && spunRows}
               </div>
 
               <div className="flex justify-end border-t border-border pt-4">

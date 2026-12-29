@@ -20,7 +20,7 @@
  */
 
 import { useLocation } from "wouter";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBulkParseEntries, useBulkImportEntries } from "@workspace/api-client-react/src/generated/api";
 import type { ParsedBulkEntry, BulkParseResult, BulkImportResult } from "@workspace/api-client-react/src/generated/api.schemas";
@@ -102,6 +102,9 @@ function computeDuration(start: string, end: string): number {
   return (eh * 60 + em - (sh * 60 + sm)) / 60;
 }
 
+/** "8:00" → "08:00", so times compare and save as text. */
+const pad = (time: string) => (TIME_RE.test(time) ? time.padStart(5, "0") : time);
+
 interface RowIssues {
   badStartTime: boolean;
   badEndTime: boolean;
@@ -124,7 +127,7 @@ function validateRow(row: DraftRow, all: DraftRow[]): RowIssues {
   const overlap = !badStartTime && !badEndTime && !endBeforeStart && !noDate && all.some(other => {
     if (other.id === row.id || other.date !== row.date) return false;
     if (!TIME_RE.test(other.startTime) || !TIME_RE.test(other.endTime)) return false;
-    return row.startTime < other.endTime && other.startTime < row.endTime;
+    return pad(row.startTime) < pad(other.endTime) && pad(other.startTime) < pad(row.endTime);
   });
 
   return {
@@ -164,21 +167,22 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
 
   const invalidCount = rows.reduce((n, r) => n + (validations.get(r.id)?.valid ? 0 : 1), 0);
 
-  // Invalid rows can never stay selected for import — this runs after every
-  // edit so fixing a row doesn't silently leave it deselected forever, but
-  // breaking one immediately drops it from the batch.
+  // Invalid rows can never stay selected for import: breaking one drops it from
+  // the batch at once, and fixing it ticks it again. Rows unticked by hand stay so.
+  const retick = useRef(new Set<string>());
   useEffect(() => {
-    setSelected(prev => {
-      let changed = false;
-      const next = new Set(prev);
-      for (const row of rows) {
-        if (!validations.get(row.id)?.valid && next.has(row.id)) {
-          next.delete(row.id);
-          changed = true;
-        }
+    let changed = false;
+    const next = new Set(selected);
+    for (const { id } of rows) {
+      if (!validations.get(id)?.valid) {
+        if (next.delete(id)) { retick.current.add(id); changed = true; }
+      } else if (retick.current.delete(id)) {
+        next.add(id);
+        changed = true;
       }
-      return changed ? next : prev;
-    });
+    }
+    if (changed) setSelected(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only an edit can change validity
   }, [rows, validations]);
 
   const handleParse = () => {
@@ -194,7 +198,9 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
           const newRows: DraftRow[] = result.entries.map((e: ParsedBulkEntry) => ({ ...e, id: nextRowId() }));
           setRows(newRows);
           setUnparsedLines(unparsed);
-          setSelected(new Set(newRows.filter(r => validateRow(r, newRows).valid).map(r => r.id)));
+          const valid = newRows.filter(r => validateRow(r, newRows).valid);
+          setSelected(new Set(valid.map(r => r.id)));
+          retick.current = new Set(newRows.filter(r => !valid.includes(r)).map(r => r.id));
           setPhase("review");
         },
         onError: () => toast({ title: "Parse failed", variant: "destructive" }),
@@ -203,7 +209,10 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
   };
 
   const handleImport = () => {
-    const toImport = rows
+    // Padded here too: the shortcut imports without leaving the field.
+    const padded = rows.map(r => ({ ...r, startTime: pad(r.startTime), endTime: pad(r.endTime) }));
+    setRows(padded);
+    const toImport = padded
       .filter(r => selected.has(r.id))
       .map(({ id, isManualFix, ...rest }) => rest);
     if (!toImport.length) return;
@@ -277,6 +286,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
       durationHours: 0,
       isManualFix: true,
     };
+    retick.current.add(newRow.id);
     setRows(prev => [...prev, newRow]);
     setUnparsedLines(prev => prev.filter(x => x !== u));
   };
@@ -284,7 +294,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
   const [, navigate] = useLocation();
   const goToDate = (date: string) => {
     if (!date) return;
-    onClose();
+    handleClose();
     navigate(`/?date=${date}`);
   };
 
@@ -377,7 +387,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
               placeholder="Paste your log here…"
               value={text}
               onChange={e => setText(e.target.value)}
-              className="flex-1 min-h-[220px] bg-muted/30 border-border text-sm font-mono resize-none focus-visible:ring-primary/50"
+              className="flex-1 min-h-[120px] bg-muted/30 border-border text-sm font-mono resize-none focus-visible:ring-primary/50"
             />
             <div className="flex items-center justify-between gap-2 shrink-0">
               <span className="text-[10px] text-muted-foreground hidden sm:inline">
@@ -406,7 +416,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
 
         {/* ── Phase 2: Review ── */}
         {phase === "review" && (
-          <div className="flex flex-col gap-3 flex-1 min-h-0 px-6 pt-4">
+          <div className="flex flex-col gap-3 flex-1 min-h-0 px-6 py-4">
             <div className="flex items-center gap-2 shrink-0">
               <Button
                 variant="ghost"
@@ -700,12 +710,14 @@ function EntryRow({ row, showDateField, isChecked, issues, onToggle, onChange, o
                 value={row.startTime}
                 placeholder="HH:MM"
                 onChange={ev => onChange("startTime", ev.target.value)}
+                onBlur={ev => onChange("startTime", pad(ev.target.value))}
                 className={fieldClass(issues.badStartTime, "text-center")}
               />
               <Input
                 value={row.endTime}
                 placeholder="HH:MM"
                 onChange={ev => onChange("endTime", ev.target.value)}
+                onBlur={ev => onChange("endTime", pad(ev.target.value))}
                 className={fieldClass(issues.badEndTime || issues.endBeforeStart, "text-center")}
               />
               <Input

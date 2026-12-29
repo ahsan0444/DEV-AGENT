@@ -47,7 +47,11 @@ const Link = ({ href, children }: { href: string; children: React.ReactNode }) =
 const FRESH_MS = 5 * 60_000;
 
 /** A row answers for these Jira values only. */
-const from = (t: Ticket) => `${t.jiraStatus.name} ${t.points ?? ""}`;
+const from = (t: Ticket) => `${t.jiraStatus.name} ${t.points ?? ""} ${t.estimate ?? ""} ${t.assignee ?? ""}`;
+
+/** Sync never sets Done, so finishing it in SpunMeter is left to a person. A row with its own reason keeps it. */
+const toClose = (t: Ticket, row?: Row) =>
+  row?.action === "none" && !!row.issue && (!row.why || row.why === "Synced") && t.jiraStatus.category === "done" && row.status?.toLowerCase() !== "done";
 
 export default function SprintPage() {
   const [, navigate] = useLocation();
@@ -114,16 +118,23 @@ export default function SprintPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetched, shown, syncing]);
 
-  const count = (action: Row["action"]) => shown.filter(t => rows[t.key]?.action === action).length;
+  // Without the admin setting, only your own tickets are written.
+  const syncAll = useQuery({ queryKey: ["sprint/config"], queryFn: () => sprintApi<{ config: Config; created: QaMade[] }>("config") }).data?.config.syncAll === true;
+  /** What the filters and the button count a ticket as; nothing for a write that isn't yours. */
+  const actionOf = (t: Ticket) => {
+    const row = rows[t.key];
+    const action = toClose(t, row) ? "cannot" : row?.action;
+    const yours = syncAll || t.mine || (action === row?.action && (action === "none" || action === "cannot"));
+    return yours ? action : undefined;
+  };
+  const count = (action: Row["action"]) => shown.filter(t => actionOf(t) === action).length;
   const answeredCount = shown.filter(t => rows[t.key]).length;
   const checking = answeredCount < shown.length && !error;
   const words = search.trim().toLowerCase();
   const visible = shown.filter(t =>
-    (filter === "all" || rows[t.key]?.action === filter) && `${t.key} ${t.title}`.toLowerCase().includes(words));
+    (filter === "all" || actionOf(t) === filter) && `${t.key} ${t.title}`.toLowerCase().includes(words));
 
   // The button counts and writes only what is in the table right now.
-  // Without the admin setting, only your own tickets are written.
-  const syncAll = useQuery({ queryKey: ["sprint/config"], queryFn: () => sprintApi<{ config: Config; created: QaMade[] }>("config") }).data?.config.syncAll === true;
   const writable = visible.filter(t => syncAll || t.mine);
   const pickable = writable.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? ""));
   // Ticked unless unticked, so Sync still does everything by default.
@@ -200,7 +211,7 @@ export default function SprintPage() {
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
                 {(syncing || checking) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
-                {syncing ? (progress?.done ? `Syncing ${progress.done} of ${progress.total}` : "Preparing…") : checking ? "Checking" : picked.length ? `Create ${creates}, update ${updates}` : pickable.length ? "Nothing selected" : writable.length ? "All in step" : "Nothing to sync"}
+                {syncing ? (progress?.done ? `Syncing ${progress.done} of ${progress.total}` : "Preparing…") : checking ? "Checking" : picked.length ? `Create ${creates}, update ${updates}` : pickable.length ? "Nothing selected" : failure || answeredCount < shown.length ? "Not checked" : writable.length && writable.every(t => actionOf(t) === "none") ? "All in step" : "Nothing to sync"}
               </Button>
             </div>
           </div>
@@ -312,7 +323,7 @@ export default function SprintPage() {
                         {t.points ?? "–"}
                       </TableCell>
                       <TableCell className={`text-xs ${row?.action === "cannot" ? "text-destructive" : row?.action === "none" ? "text-muted-foreground" : ""}`}>
-                        {!row && !error ? <><Skeleton className="h-3 w-32" /><span className="sr-only">Checking</span></> : !syncAll && !t.mine && (row?.action === "create" || row?.action === "update") ? <span className="text-muted-foreground">Not yours</span> : plan(row)}
+                        {!row && !error ? <><Skeleton className="h-3 w-32" /><span className="sr-only">Checking</span></> : !syncAll && !t.mine && (row?.action === "create" || row?.action === "update") ? <span className="text-muted-foreground">Not yours</span> : toClose(t, row) ? "Done in Jira; close it in SpunMeter" : plan(row)}
                       </TableCell>
                     </TableRow>
                   );
