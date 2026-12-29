@@ -24,7 +24,9 @@ export async function jiraStatuses(board?: string) {
   const { base, options } = await jiraApi();
   const all = new Map<string, { name: string; category: Category }>();
   for (const key of [project(), board].filter(Boolean)) {
-    const reply = await axios.get(`${base}/rest/api/3/project/${key}/statuses`, options);
+    const reply = await axios.get(`${base}/rest/api/3/project/${key}/statuses`, options)
+      // Someone without the board project still gets the main project's statuses.
+      .catch(err => { if (key === board) return { data: [] }; throw err; });
     for (const type of reply.data ?? []) {
       for (const s of type.statuses ?? []) all.set(s.name, { name: s.name, category: category(s) });
     }
@@ -47,9 +49,14 @@ async function search(jql: string, fields: string) {
 
 /** The story point field's id differs between sites, so it is found by name. */
 export async function storyPointsField(base: string, options: object): Promise<string | undefined> {
+  const known = pointFields.get(base);
+  if (known) return known;
   const fields = await axios.get(`${base}/rest/api/3/field`, options);
-  return fields.data?.find((f: any) => /^story points$/i.test(f.name))?.id;
+  const id: string | undefined = fields.data?.find((f: any) => /^story points$/i.test(f.name))?.id;
+  if (id) pointFields.set(base, id);
+  return id;
 }
+const pointFields = new Map<string, string>();
 
 /** Everything in one sprint, shaped for syncing. */
 export const jiraSprintTickets = (sprintId: number) => jiraTickets(`sprint = ${sprintId}`);

@@ -134,14 +134,26 @@ only the QA epic is searched. Requests SpunMeter rejects with 429 are retried.
 
 A "SpunMeter" section:
 
-- Status mapping: one row per Jira status, with its SpunMeter status (default
-  "automatic") and a "needs QA ticket" box. Both lists are read live.
+- Statuses follow Jira automatically. The screen only asks which Jira statuses
+  get a QA ticket; per-status overrides sit under "Advanced".
 - Epics: three pickers, **Tasks epic**, **Bugs epic** and **QA epic**. Each
   defaults to automatic: the ticket's sprint epic by number, and `QA Testing`.
   A picked epic is used instead, for sync and push alike.
 - QA owner: picker of project members, default Hamed Farouk.
 - Automatic QA tickets: on or off.
 - I log QA time: on or off.
+
+## CMS board
+
+Jira `OMGCMS` has no sprints. Its tickets are looked for in the `FE CMS tasks`,
+`FE CMS bugs` and `FE Alpaca tasks` epics (then the usual ones), new ones are
+filed under the CMS tasks or bugs epic, and the Sprint screen lists the board.
+
+## Request limit
+
+SpunMeter limits requests per minute and may say so as a tool error. Previews
+read in bulk, one connection is reused, and a busy answer is waited out; if it
+stays busy the run stops rather than waiting once per ticket.
 
 ## Constraints
 

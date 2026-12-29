@@ -1,6 +1,6 @@
 // Keeping SpunMeter in step with a Jira sprint, and QA's copies of its tickets.
 // No database imports: tested on its own against a fake SpunMeter.
-import { createIssue, findEpic, findIssue, qaCopies, type Call, type Place } from "./spunmeter.ts";
+import { about, bulkLookup, createIssue, isDown, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
 import { targetStatus, type Category, type Status, type StatusMap } from "./status.ts";
 
 export type Ticket = {
@@ -13,7 +13,13 @@ export type Ctx = {
   scope?: string[];
   /** Jira projects kept outside the sprint epics, by project key. */
   boards?: Record<string, Place>;
+  /** Filled for previews only, from bulk reads. */
+  lookup?: Lookup;
+  /** Sprint epics already found during one preview. */
+  epics?: Map<string, string | undefined>;
+  known?: (issue: string, t: Ticket) => Now | undefined;
 };
+type Now = { status: string; statusCategory: Category; storyPoints?: number; canMoveTo?: string[]; url?: string };
 export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
   issue?: string; url?: string; status?: string; points?: number;
@@ -29,8 +35,7 @@ export async function notMine(call: Call, qaEpic: string | undefined, ticket: st
 
 /** What differs between a Jira ticket and the SpunMeter issue that exists for it. */
 async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string): Promise<Row> {
-  const now = await call<{ status: string; statusCategory: Category; storyPoints?: number; canMoveTo?: string[]; url?: string }>(
-    "get_issue", { key: issue, comments: 0 });
+  const now = ctx.known?.(issue, t) ?? await call<Now>("get_issue", { key: issue, comments: 0 });
   let setStatus = targetStatus(t.jiraStatus, ctx.statuses, ctx.map, { name: now.status, category: now.statusCategory });
   let why: string | undefined;
   if (setStatus && now.canMoveTo && !now.canMoveTo.includes(setStatus)) {
@@ -46,23 +51,80 @@ async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string): Promise<
 
 type Plan = Row & { parent?: string };
 
+/** The same answers as `inspect`, for many tickets in a handful of requests. Nothing is written. */
+export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<Row[]> {
+  const groups = new Map<string, Ticket[]>();
+  for (const t of tickets) {
+    const scope = (scopeOf(ctx, t.key) ?? []).join();
+    groups.set(scope, [...(groups.get(scope) ?? []), t]);
+  }
+  const rows = new Map<string, Row>();
+  const epics = new Map<string, string | undefined>();
+  for (const [scope, group] of groups) {
+    const lookup = await bulkLookup(call, group.map(t => t.key), scope ? scope.split(",") : []);
+    const found = new Map(lookup.found.map(i => [i.key, i]));
+    // Search results carry no story points, so ask which already have Jira's value.
+    const right = new Set<string>();
+    const points = [...new Set(group.map(t => t.points).filter((p): p is number => p !== undefined))];
+    const keys = [...found.keys()];
+    for (const p of points) {
+      if (!keys.length) break;
+      for (const i of await searchAll(call, `key IN (${keys.join(", ")}) AND storyPoints = ${p}`)) right.add(`${i.key} ${p}`);
+    }
+    const known = (issue: string, t: Ticket): Now | undefined => {
+      const hit = found.get(issue);
+      const status = ctx.statuses.find(s => s.name === hit?.status);
+      return hit && status
+        ? { status: status.name, statusCategory: status.category, url: hit.url, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
+        : undefined;
+    };
+    for (const t of group) {
+      rows.set(t.key, await inspect(call, { ...ctx, lookup, known, epics }, t)
+        .catch(err => {
+          if (isDown(err)) throw err; // Not this ticket's fault: stop rather than wait for each.
+          return { key: t.key, action: "cannot" as const, why: (err as Error).message };
+        }));
+    }
+  }
+  return tickets.map(t => rows.get(t.key)!);
+}
+
+/** Which of these tickets have no QA copy yet, asked in a few queries. */
+export async function withoutQa(call: Call, ctx: Ctx, tickets: Ticket[]) {
+  if (!ctx.qaEpic) throw new Error("SpunMeter has no QA Testing epic; pick one in Settings");
+  const lookup = await bulkLookup(call, tickets.map(t => t.key), [ctx.qaEpic], { unfiled: false, details: false });
+  const missing: Ticket[] = [];
+  for (const t of tickets) if (!(await lookup.inEpics(t.key, [ctx.qaEpic])).some(i => about(i, t.key))) missing.push(t);
+  return missing;
+}
+
 const boardOf = (ctx: Ctx, key: string) => ctx.boards?.[key.split("-")[0]];
-const scopeOf = (ctx: Ctx, key: string) => boardOf(ctx, key)?.scope ?? ctx.scope;
+/** A board's epics first, then the usual ones: older tickets of it were filed under sprint epics. */
+const scopeOf = (ctx: Ctx, key: string) => {
+  const board = boardOf(ctx, key);
+  return board ? [...new Set([...board.scope, ...(ctx.scope ?? [])])] : ctx.scope;
+};
 
 export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   if (t.isEpic) return { key: t.key, action: "none", why: "a Jira epic" };
   const board = boardOf(ctx, t.key);
-  const scope = board?.scope ?? ctx.scope;
+  if (board?.missing.length) return { key: t.key, action: "cannot", why: `can't find the ${board.missing.join(", ")} epic; pick it in Settings` };
+  const scope = scopeOf(ctx, t.key);
   const skip = await notMine(call, ctx.qaEpic, t.key, ctx.me, scope);
-  const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, scope);
+  const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, scope, ctx.lookup);
   if (issue) return changes(call, ctx, t, issue);
   if (t.jiraStatus.category === "done") return { key: t.key, action: "none", why: "done in Jira, never tracked" };
   const chosen = t.isBug ? (board ?? ctx).bugsEpic : (board ?? ctx).tasksEpic;
   // A board's ticket never falls back to a sprint epic.
-  const parent = board ? chosen : await findEpic(call, t.sprint, t.isBug, chosen);
+  const epicKey = `${t.sprint} ${t.isBug}`;
+  const parent = board ? chosen : ctx.epics?.has(epicKey) ? ctx.epics.get(epicKey)
+    : await findEpic(call, t.sprint, t.isBug, chosen);
+  if (!board) ctx.epics?.set(epicKey, parent);
   if (!parent) return { key: t.key, action: "cannot", why: `no ${t.isBug ? "Bugs" : "Tasks"} epic for ${board ? "its board" : t.sprint || "its sprint"}` };
   // The search covers recent sprints only; an older sprint's own epic is checked too.
-  const there = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, [parent]);
+  // (The search above covered the scope, so only an older sprint's epic is left.)
+  const there = scope?.includes(parent)
+    ? undefined : await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, [parent]);
   if (there) return changes(call, ctx, t, there);
   const first = ctx.statuses.find(s => s.category === "todo");
   return {

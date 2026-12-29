@@ -400,8 +400,11 @@ router.put("/:id", async (req, res) => {
     updates.spunmeterRef = spunmeter.ref;
 
     let basecampCleared = false;
-    let basecampCleanupFailed = false;
-    if (existing[0].basecampSynced && existing[0].basecampTimeEntryId) {
+    let basecampNote: string | undefined;
+    // What Basecamp holds: the day, the ticket, the text and the hours.
+    const logged = { date: existing[0].date, ticketId: existing[0].ticketId, description: existing[0].description, durationHours: existing[0].durationHours };
+    const changed = Object.entries(logged).some(([k, v]) => k in updates && updates[k] !== v);
+    if (changed && existing[0].basecampSynced && existing[0].basecampTimeEntryId) {
       try {
         const bcToken = await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
         if (bcToken) {
@@ -415,16 +418,18 @@ router.put("/:id", async (req, res) => {
         if (err?.response?.status === 404) {
           basecampCleared = true; // already gone — safe to forget
         } else {
-          basecampCleanupFailed = true;
+          basecampNote = "Saved locally, but couldn't remove the old Basecamp entry. It won't update until that is resolved (check Sync with Basecamp).";
           req.log.warn(
             { err: err?.message, entryId: id, basecampTimeEntryId: existing[0].basecampTimeEntryId },
             "Failed to delete stale Basecamp time entry during edit — leaving entry flagged as synced to avoid a duplicate"
           );
         }
       }
-    } else if (existing[0].basecampSynced) {
-      basecampCleared = true; // synced flag set but no remote id recorded — nothing to clean up
+    } else if (changed && existing[0].basecampSynced) {
+      // Marked by hand or matched by hours: nothing here to remove, and resending would bill it twice.
+      basecampNote = "Basecamp still has the old values; change it there.";
     }
+    if (basecampCleared) basecampNote = "Removed from Basecamp. Dispatch again to log the new values.";
     if (basecampCleared) {
       updates.basecampSynced = false;
       updates.basecampTimeEntryId = null;
@@ -436,9 +441,7 @@ router.put("/:id", async (req, res) => {
       spunmeterSynced: !!row.spunmeterRef,
       ...(spunmeter.warning && { spunmeterWarning: spunmeter.warning }),
       createdAt: row.createdAt?.toISOString(),
-      ...(basecampCleanupFailed && {
-        basecampWarning: "Saved locally, but couldn't remove the old Basecamp entry — it won't auto-update until that's resolved (check the Basecamp Sync panel).",
-      }),
+      ...(basecampNote && { basecampWarning: basecampNote }),
     });
   } catch (err) {
     req.log.error(err);
@@ -484,7 +487,7 @@ router.delete("/:id", async (req, res) => {
     }
 
     await db.delete(timeEntriesTable).where(eq(timeEntriesTable.id, id));
-    res.json({ success: true });
+    res.json({ success: true, ...(spunmeter.warning && { warning: spunmeter.warning }) });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Failed to delete entry" });
@@ -904,7 +907,7 @@ Work done: "${description}"
 Rewrite as a single concise professional sentence (max 15 words). Be specific about the technical work. Do not add fluff. Output ONLY the sentence.`;
 
     const { default: Groq } = await import("groq-sdk") as any;
-    const client = new Groq({ apiKey: groqKey });
+    const client = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
     const completion = await client.chat.completions.create({
       model: "openai/gpt-oss-20b",
       max_tokens: 300,
@@ -967,7 +970,7 @@ Write a standup update with these three sections:
 Be concise and professional. Do not list raw ticket numbers. Output ONLY the three sections.`;
 
       const { default: Groq } = await import("groq-sdk") as any;
-      const client = new Groq({ apiKey: groqKey });
+      const client = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
       const completion = await client.chat.completions.create({
         model: "openai/gpt-oss-20b",
         max_tokens: 400,
@@ -1057,7 +1060,7 @@ ${logLines}
 Write a concise professional weekly summary (3-4 sentences MAX). Group related tickets into themes. Mention total hours. Do not list raw ticket numbers. Output ONLY the summary paragraph.`;
 
       const { default: Groq } = await import("groq-sdk") as any;
-      const client = new Groq({ apiKey: groqKey });
+      const client = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
       const completion = await client.chat.completions.create({
         model: "openai/gpt-oss-20b",
         max_tokens: 400,
@@ -1226,7 +1229,7 @@ Output ONLY the 1-2 sentence summary. Nothing else.`;
   if (groqKey) {
     try {
       const { default: Groq } = await import("groq-sdk") as any;
-      const client = new Groq({ apiKey: groqKey });
+      const client = new Groq({ apiKey: groqKey, timeout: 10_000, maxRetries: 0 });
       const completion = await client.chat.completions.create({
         model: "openai/gpt-oss-20b",
         max_tokens: 300,
@@ -1252,7 +1255,7 @@ Output ONLY the 1-2 sentence summary. Nothing else.`;
         );
         const text: string = r.data?.response?.trim();
         if (text) return { text, aiEnhanced: true };
-      } catch { continue; }
+      } catch (err) { if (!(err as { response?: unknown }).response) break; } // not running or hung: the other models would be too
     }
   } catch { /* Ollama not running */ }
 

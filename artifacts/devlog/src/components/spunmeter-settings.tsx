@@ -87,6 +87,7 @@ export function SpunmeterSettings() {
   const picks = (jira: { name: string; category: string }) =>
     (spunStatuses.find(s => s.category !== "done" && plain(s.name) === plain(jira.name))
       ?? spunStatuses.find(s => s.category === jira.category && s.category !== "done"))?.name;
+  const needsQa = (name: string) => config.statusMap[name]?.qa ?? QA_DEFAULT.includes(name.toLowerCase());
   const epicOptions = epics.map(e => ({ value: e.key, label: `${e.title} (${e.key})` }));
   const writable = spunStatuses.filter(s => s.category !== "done").map(s => ({ value: s.name, label: s.name }));
 
@@ -94,7 +95,7 @@ export function SpunmeterSettings() {
     <Card>
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-semibold text-foreground">SpunMeter</CardTitle>
-        <CardDescription className="text-xs">How tickets are filed, their status, and QA's copies.</CardDescription>
+        <CardDescription className="text-xs">How tickets are filed and QA's copies. Statuses follow Jira automatically.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <section className="space-y-2">
@@ -138,35 +139,22 @@ export function SpunmeterSettings() {
           </div>
         </section>
 
-        <details className="group space-y-2">
-          <summary className="cursor-pointer text-sm font-semibold rounded focus-visible:outline-2 focus-visible:outline-ring">
-            Statuses
-            <span className="ml-2 text-[11px] font-normal text-muted-foreground">
-              {Object.values(config.statusMap).some(m => m.to || m.qa !== undefined) ? "customised" : "automatic"}; QA ticket on{" "}
-              {jiraStatuses.filter(s => config.statusMap[s.name]?.qa ?? QA_DEFAULT.includes(s.name.toLowerCase())).map(s => s.name).join(", ") || "none"}
-            </span>
-          </summary>
-          <p className="text-[11px] text-muted-foreground">
-            Automatic uses the SpunMeter status of the same name, else the first of the same kind. Done is never set.
-          </p>
-          {jiraStatuses.filter(s => s.category !== "done").map(s => {
-            const qa = config.statusMap[s.name]?.qa ?? QA_DEFAULT.includes(s.name.toLowerCase());
-            return (
-              <div key={s.name} className="flex items-center gap-3">
-                <div className="flex-1">
-                  <Picker label={s.name} value={config.statusMap[s.name]?.to ?? ""} onChange={v => setStatus(s.name, { to: v || undefined })} options={writable} auto={`Automatic (${picks(s) ?? "left as it is"})`} />
-                </div>
-                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                  <Checkbox checked={qa} onCheckedChange={v => setStatus(s.name, { qa: v === true })} />
-                  QA ticket
-                </label>
-              </div>
-            );
-          })}
-        </details>
-
         <section className="space-y-2">
           <h4 className="text-sm font-semibold">QA</h4>
+          <div className="space-y-1.5">
+            <p className="text-xs text-foreground/80">Make a QA ticket when a Jira ticket reaches</p>
+            <div className="flex flex-wrap gap-1.5">
+              {jiraStatuses.filter(j => j.category === "in_progress").map(j => {
+                const on = needsQa(j.name);
+                return (
+                  <button key={j.name} type="button" aria-pressed={on} onClick={() => setStatus(j.name, { qa: !on })}
+                    className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:text-foreground"}`}>
+                    {j.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <Picker label="QA tickets assigned to" value={config.qaOwner} onChange={v => set({ qaOwner: v })} options={members.map(m => ({ value: m, label: m }))} />
           <div className="flex items-center gap-2">
             <Switch id="auto-qa" checked={config.autoQa} disabled={busy} onCheckedChange={askAuto} />
@@ -193,6 +181,20 @@ export function SpunmeterSettings() {
             </p>
           )}
         </section>
+
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-xs text-muted-foreground rounded focus-visible:outline-2 focus-visible:outline-ring">
+            Advanced: status overrides
+          </summary>
+          <p className="text-[11px] text-muted-foreground">
+            Statuses follow Jira by themselves: the SpunMeter status of the same name, else the first of the same kind. Done is never set.
+            Change a row only if SpunMeter names a step differently.
+          </p>
+          {jiraStatuses.filter(j => j.category !== "done").map(j => (
+            <Picker key={j.name} label={j.name} value={config.statusMap[j.name]?.to ?? ""} onChange={v => setStatus(j.name, { to: v || undefined })}
+              options={writable} auto={`Automatic (${picks(j) ?? "left as it is"})`} />
+          ))}
+        </details>
 
         <div className="sticky bottom-0 -mx-6 -mb-6 flex items-center justify-end gap-3 border-t border-border bg-card px-6 py-3">
           {JSON.stringify(config) !== JSON.stringify(saved.data?.config) && <span className="text-xs text-amber-600 dark:text-amber-400">Unsaved changes</span>}

@@ -11,7 +11,11 @@ export type Call = <T = any>(tool: string, args?: Record<string, unknown>) => Pr
 const timedOut = (err: unknown) => (err as Error | null)?.name === "TimeoutError";
 const READS = /^(initialize$|notifications\/|get_|search_|whoami$|my_day$)/;
 
-export async function connect(token: string, timeoutMs = 30_000): Promise<Call> {
+/** SpunMeter says it is busy either as a 429 or as a tool error. Either way nothing was done. */
+const BUSY = /too many requests/i;
+const WAITS = [5, 10, 20, 30]; // seconds: its limit is per minute
+
+export async function connect(token: string, timeoutMs = 30_000, waits = WAITS): Promise<Call> {
   let session: string | null = null;
   let id = 0;
   const send = async (method: string, params: unknown, notify = false) => {
@@ -27,14 +31,8 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
       body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: mine }) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    // Turned away for asking too often: nothing was done, so asking again is safe, writes too.
-    let res = await ask();
-    for (let attempt = 1; res.status === 429 && attempt <= 4; attempt++) {
-      const after = Number(res.headers.get("retry-after") ?? NaN);
-      await new Promise(done => setTimeout(done, Math.min(Number.isFinite(after) ? after : 2 ** attempt, 20) * 1000));
-      res = await ask();
-    }
-    if (res.status === 429) throw new Error("SpunMeter is busy (too many requests); try again in a minute");
+    const res = await ask();
+    if (res.status === 429) throw Object.assign(new Error("Too many requests"), { after: Number(res.headers.get("retry-after") ?? NaN) });
     if (res.status === 401) throw new Error("SpunMeter rejected the token");
     if (!res.ok) throw new Error(`SpunMeter answered ${res.status}`);
     session = res.headers.get("mcp-session-id") ?? session;
@@ -62,20 +60,60 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
     }
   };
 
-  await post("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "DevAgent", version: "0.1.0" } });
+  await patient(() => post("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "DevAgent", version: "0.1.0" } }));
   await post("notifications/initialized", {}, true);
 
-  return async (tool, args = {}) => {
+  // Asking for everything at once is what gets an app turned away.
+  let running = 0;
+  const queue: (() => void)[] = [];
+  const slot = async <T>(work: () => Promise<T>) => {
+    if (running >= 3) await new Promise<void>(go => queue.push(go));
+    else running++;
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+
+  async function patient<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await work();
+      } catch (err) {
+        if (!BUSY.test((err as Error).message)) throw err;
+        if (attempt >= waits.length) throw new Error("SpunMeter is busy (too many requests); try again in a minute");
+        const after = (err as { after?: number }).after;
+        await new Promise(done => setTimeout(done, Math.min(Number.isFinite(after) ? after! : waits[attempt], 60) * 1000));
+      }
+    }
+  }
+
+  return async (tool, args = {}) => slot(() => patient(async () => {
     const result = await post("tools/call", { name: tool, arguments: args });
     const text: string = result.content?.find((c: any) => c.type === "text")?.text ?? "";
     // SpunMeter understood and said no: nothing is wrong with the connection.
     if (result.isError) throw Object.assign(new Error(text || `SpunMeter could not run ${tool}`), { name: "ToolError" });
     try { return JSON.parse(text); } catch { return text as any; }
-  };
+  }));
 }
 
 type Entry = { id: string; date: string; minutes: number; issue?: string; note?: string };
-type Issue = { key: string; title: string; assignee?: string; updated?: string; status?: string };
+export type Issue = { key: string; title: string; assignee?: string; updated?: string; status?: string; url?: string };
+/** The connection is in trouble: every further request would fail or wait the same way. */
+export const isDown = (err: unknown) =>
+  (err as Error | null)?.name === "TimeoutError" ||
+  /too many requests|rejected the token|answered (401|5\d\d)|fetch failed|did not answer/i.test((err as Error | null)?.message ?? "");
+
+export type Lookup = {
+  /** Known from a bulk read; undefined means ask about the issue itself. */
+  done?: (key: string) => boolean | undefined;
+  parentOf?: (key: string) => string | undefined;
+  inEpics: (ticket: string, epics: string[]) => Promise<Issue[]>;
+  unfiled: (ticket: string) => Promise<Issue[]>;
+};
 
 const JIRA_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
 const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIRA_KEY) ?? ([] as string[])).includes(ticket.toUpperCase());
@@ -108,13 +146,87 @@ export function pickIssue(ticket: string, issues: Issue[], me: string, recent: s
 }
 
 /** Closed work of an earlier sprint than the ticket is in now: it takes no more time. */
-async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>) {
+async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>, lookup?: Lookup) {
+  if (lookup?.done?.(issue.key) === false) return false;
   // Asked by category, so a renamed or added done status still counts.
   const { parent, statusCategory } = await call<{ parent?: string; statusCategory?: string }>("get_issue", { key: issue.key, comments: 0 });
   if (statusCategory !== "done") return false;
   const had = parent?.match(/\bs(\d+) Sprint (?:Bugs|Tasks)/i)?.[1];
   const now = had ? (await sprintOf()).match(/\d+/)?.[0] : undefined;
   return !!had && !!now && Number(had) < Number(now);
+}
+
+/** Every match of a query, a page at a time. */
+export async function searchAll(call: Call, query: string, max = 1000): Promise<Issue[]> {
+  const all: Issue[] = [];
+  let cursor: string | undefined;
+  do {
+    const reply = await call<{ issues?: Issue[]; nextCursor?: string }>(
+      "search_issues", { query, status: "any", limit: 100, ...(cursor ? { cursor } : {}) });
+    all.push(...(reply.issues ?? []));
+    cursor = reply.nextCursor;
+    if (cursor && all.length >= max) throw new Error("too many SpunMeter issues match to be sure what is missing");
+  } while (cursor);
+  return all;
+}
+
+const anyOf = (tickets: string[]) => `(${tickets.map(t => `text ~ ${JSON.stringify(t)}`).join(" OR ")})`;
+const inEpics = (epics: string[], words: string) => `parent IN (${epics.join(", ")}) AND ${words}`;
+const noEpic = (words: string) => `project = ${PROJECT} AND parent IS EMPTY AND ${words}`;
+
+export const live = (call: Call): Lookup => ({
+  inEpics: (ticket, epics) => searchAll(call, inEpics(epics, `text ~ ${JSON.stringify(ticket)}`)),
+  unfiled: ticket => searchAll(call, noEpic(`text ~ ${JSON.stringify(ticket)}`)),
+});
+
+/**
+ * Many tickets looked up in a few queries. A match whose title names no ticket
+ * can't be told apart in a combined answer, so those are asked for again singly.
+ */
+export async function bulkLookup(
+  call: Call, tickets: string[], epics: string[], { unfiled = true, details = true } = {},
+): Promise<Lookup & { found: Issue[] }> {
+  const one = live(call);
+  const chunks = Array.from({ length: Math.ceil(tickets.length / 25) }, (_, i) => tickets.slice(i * 25, i * 25 + 25));
+  const filed: Issue[] = [];
+  for (const chunk of chunks) if (epics.length) filed.push(...await searchAll(call, inEpics(epics, anyOf(chunk))));
+  const missing = unfiled ? tickets.filter(t => !filed.some(i => mentions(i.title, t))) : [];
+  const loose: Issue[] = [];
+  for (let i = 0; i < missing.length; i += 25) loose.push(...await searchAll(call, noEpic(anyOf(missing.slice(i, i + 25)))));
+  const pick = async (pool: Issue[], ticket: string, ask: () => Promise<Issue[]>) => {
+    const named = pool.filter(i => mentions(i.title, ticket));
+    return named.length || pool.every(i => i.title.match(JIRA_KEY)) ? named : ask();
+  };
+  const all = [...filed, ...loose];
+  const inKeys = (keys: string[]) => Array.from({ length: Math.ceil(keys.length / 100) }, (_, i) => keys.slice(i * 100, i * 100 + 100));
+  // Which are done, and which epic each tied match sits in, asked about together.
+  const finished = new Set<string>();
+  const parents = new Map<string, string>();
+  if (details) {
+    for (const keys of inKeys(all.map(i => i.key))) {
+      for (const i of await searchAll(call, `key IN (${keys.join(", ")}) AND statusCategory = done`)) finished.add(i.key);
+    }
+    let tied = [...new Set(tickets.flatMap(t => {
+      const named = filed.filter(i => mentions(i.title, t));
+      return named.length > 1 ? named.map(i => i.key) : [];
+    }))];
+    for (const epic of epics) {
+      if (!tied.length) break;
+      for (const keys of inKeys(tied)) {
+        for (const i of await searchAll(call, `parent = ${epic} AND key IN (${keys.join(", ")})`)) parents.set(i.key, epic);
+      }
+      tied = tied.filter(k => !parents.has(k));
+    }
+  }
+  return {
+    done: key => (details && all.some(i => i.key === key) ? finished.has(key) : undefined),
+    parentOf: key => parents.get(key),
+    found: all,
+    inEpics: async (ticket, wanted) =>
+      wanted.every(e => epics.includes(e)) && wanted.length === epics.length
+        ? pick(filed, ticket, () => one.inEpics(ticket, wanted)) : one.inEpics(ticket, wanted),
+    unfiled: ticket => pick(loose, ticket, () => one.unfiled(ticket)),
+  };
 }
 
 /**
@@ -124,18 +236,19 @@ async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>
  */
 export async function findIssue(
   call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>,
-  skip = new Set<string>(), epics?: string[],
+  skip = new Set<string>(), epics?: string[], lookup: Lookup = live(call),
 ) {
   if (epics && !epics.length) return;
-  const reply = await call<{ issues?: Issue[] }>("search_issues", {
-    ...(epics ? { query: `parent IN (${epics.join(", ")}) AND text ~ ${JSON.stringify(ticket)}` } : { text: ticket }),
-    status: "any", limit: 100,
-  });
-  const found = (reply.issues ?? []).filter(i => !skip.has(i.key));
+  const all = epics
+    ? await lookup.inEpics(ticket, epics)
+    : (await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 })).issues ?? [];
+  const hits = all.filter(i => !skip.has(i.key));
+  const found = hits.filter(i => i.key.toUpperCase() === ticket.toUpperCase() || mentions(i.title, ticket));
   let groups = [found];
   if (epics && found.length > 1) {
     const ranked = await Promise.all(found.map(async issue => {
-      const { parent = "" } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
+      const parent = lookup.parentOf?.(issue.key)
+        ?? (await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 })).parent ?? "";
       return { issue, rank: epics.indexOf(parent.split(" ")[0]) };
     }));
     groups = epics.map((_, n) => ranked.filter(r => r.rank === n).map(r => r.issue));
@@ -145,25 +258,19 @@ export async function findIssue(
       for (;;) {
         const key = pickIssue(ticket, left, me, recent);
         if (!key) break;
-        if (!sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf))) return key;
+        if (!sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf, lookup))) return key;
         left = left.filter(i => i.key !== key);
       }
     }
   };
-  const inScope = await first(groups);
-  return inScope ?? (epics ? first([await loose(call, ticket, skip)]) : undefined);
-}
-
-/** A ticket's issues that sit under no epic at all: looked at last, so they aren't made twice. */
-async function loose(call: Call, ticket: string, skip: Set<string>) {
-  const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
-  const found: Issue[] = [];
-  for (const issue of reply.issues ?? []) {
-    if (!issue.key.startsWith(`${PROJECT}-`) || skip.has(issue.key) || !mentions(issue.title, ticket)) continue;
-    const { parent } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
-    if (!parent) found.push(issue);
-  }
-  return found;
+  // Issues under no epic at all are looked at last, so they aren't made twice.
+  const picked = await first(groups) ?? (epics
+    ? await first([(await lookup.unfiled(ticket)).filter(i => !skip.has(i.key) && mentions(i.title, ticket))])
+    : undefined);
+  if (picked || !epics) return picked;
+  // Making a second one would be worse than asking.
+  const named = hits.find(i => !i.title.match(JIRA_KEY));
+  if (named) throw new Error(`${named.key} mentions ${ticket} only in its description; put the number in its title`);
 }
 
 /**
@@ -230,10 +337,14 @@ export async function logEntry(
 }
 
 /** Deletes a time entry. One already removed by hand counts as deleted. */
-export async function removeEntry(call: Call, id: string): Promise<void> {
+export async function removeEntry(call: Call, id: string, date?: string): Promise<void> {
   try {
     await call("delete_time_entry", { id, confirm: true });
   } catch (err) {
+    if (timedOut(err) && date) {
+      const reply = await call<{ list?: Entry[] }>("get_time_entries", { from: date, to: date, limit: 500 }).catch(() => undefined);
+      if (reply && !(reply.list ?? []).some(e => e.id === id)) return;
+    }
     if (!/not found|no such/i.test(err instanceof Error ? err.message : "")) throw err;
   }
 }
@@ -258,13 +369,15 @@ export async function attendanceAction(token: string, path: string, body: unknow
 /** The company project new issues go in. */
 export const PROJECT = "OA";
 
+/** A title naming another ticket is about that one; one naming none matched in its description. */
+export const about = (issue: Issue, ticket: string) => mentions(issue.title, ticket) || !issue.title.match(JIRA_KEY);
+
 /** QA's own copies of a ticket: the issues under the QA epic that are about it. */
 export async function qaCopies(call: Call, epic: string, ticket: string) {
   const reply = await call<{ issues?: Issue[] }>("search_issues", {
     query: `parent = ${epic} AND text ~ ${JSON.stringify(ticket)}`, status: "any", limit: 100,
   });
-  // A title naming another ticket is about that one; one naming none matched in its description.
-  return (reply.issues ?? []).filter(i => mentions(i.title, ticket) || !i.title.match(JIRA_KEY));
+  return (reply.issues ?? []).filter(i => about(i, ticket));
 }
 
 export async function findQaEpic(call: Call): Promise<string | undefined> {
@@ -275,7 +388,7 @@ export async function findQaEpic(call: Call): Promise<string | undefined> {
 }
 
 /** Where a board without sprints keeps its tickets. */
-export type Place = { tasksEpic?: string; bugsEpic?: string; scope: string[] };
+export type Place = { tasksEpic?: string; bugsEpic?: string; scope: string[]; missing: string[] };
 
 /** The CMS board's epics: the ones picked in Settings, else found by their names. */
 export async function cmsPlace(call: Call, chosen: { cmsTasksEpic?: string; cmsBugsEpic?: string; cmsAlpacaEpic?: string }): Promise<Place> {
@@ -286,7 +399,9 @@ export async function cmsPlace(call: Call, chosen: { cmsTasksEpic?: string; cmsB
   const tasksEpic = chosen.cmsTasksEpic || named("fe cms tasks");
   const bugsEpic = chosen.cmsBugsEpic || named("fe cms bugs");
   const alpaca = chosen.cmsAlpacaEpic || named("fe alpaca tasks");
-  return { tasksEpic, bugsEpic, scope: [tasksEpic, bugsEpic, alpaca].filter((k): k is string => !!k) };
+  const missing = [!tasksEpic && "FE CMS tasks", !bugsEpic && "FE CMS bugs", !alpaca && "FE Alpaca tasks"]
+    .filter((t): t is string => !!t);
+  return { tasksEpic, bugsEpic, scope: [tasksEpic, bugsEpic, alpaca].filter((k): k is string => !!k), missing };
 }
 
 /**

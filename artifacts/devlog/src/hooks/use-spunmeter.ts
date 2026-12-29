@@ -10,5 +10,5 @@ export const useSpunmeter = () => useQuery<Attendance>({
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     return res.json();
   },
-  refetchInterval: 5 * 60_000,
+  staleTime: 5 * 60_000,
 });

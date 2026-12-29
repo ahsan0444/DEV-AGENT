@@ -2,6 +2,8 @@
 import { db, settingsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { z } from "zod/v4";
+import { getCredential } from "./credentials";
+import { connect, type Call } from "./spunmeter";
 
 const issueKey = z.string().regex(/^([A-Z]+-\d+)?$/);
 
@@ -44,4 +46,32 @@ export async function turn(): Promise<() => void> {
   tail = new Promise<void>(resolve => (done = resolve));
   await before;
   return done;
+}
+
+const remembered = new Map<string, { at: number; value: Promise<unknown> }>();
+/** Reuses an answer for a while; a failure is never kept. */
+export function memo<T>(key: string, ms: number, work: () => Promise<T>): Promise<T> {
+  const hit = remembered.get(key);
+  if (hit && Date.now() - hit.at < ms) return hit.value as Promise<T>;
+  const value = work();
+  remembered.set(key, { at: Date.now(), value });
+  value.catch(() => remembered.delete(key));
+  return value;
+}
+export const forget = () => remembered.clear();
+
+/** One connection for a few minutes: each new one costs two requests of SpunMeter's limit. */
+export async function spunmeter(): Promise<Call> {
+  const token = await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
+  if (!token) throw new Error("SpunMeter credentials not configured");
+  const call = await memo(`session ${token}`, 5 * 60_000, () => connect(token));
+  return (async (tool, args) => {
+    try {
+      return await call(tool, args);
+    } catch (err) {
+      // A dropped session would otherwise fail until it aged out.
+      if (/answered (401|404)|rejected the token/.test((err as Error).message)) forget();
+      throw err;
+    }
+  }) as Call;
 }

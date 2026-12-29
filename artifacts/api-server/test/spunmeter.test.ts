@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, createIssue, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, searchScope, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, cmsPlace, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, searchScope, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -209,9 +209,9 @@ test("looks only in the chosen epics, top one first", async () => {
     return { issues };
   }) as any;
   assert.equal(await findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, ["OA-70", "OA-60"]), "OA-2");
-  assert.deepEqual(queries, ['parent IN (OA-70, OA-60) AND text ~ "OMGXI-10952"']);
+  assert.equal(queries[0], 'parent IN (OA-70, OA-60) AND text ~ "OMGXI-10952"');
   assert.equal(await findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, []), undefined);
-  assert.equal(queries.length, 1); // an empty list searches nothing, never everything
+  assert.equal(queries.length, 1); // one hit needs no more; an empty list searches nothing
 });
 
 test("automatic scope is the last three sprints, then the picked epics", async () => {
@@ -247,10 +247,53 @@ test("waits and asks again when SpunMeter is busy", async () => {
 test("an issue in no epic still counts, one in another epic never does", async () => {
   const issues = [{ key: "OA-1", title, updated: "2026-12-28" }, { key: "OA-2", title, updated: "2026-01-01" }, { key: "JW-3", title }];
   const parents: Record<string, string | undefined> = { "OA-1": "OA-60 Other", "OA-2": undefined };
-  const call = (async (tool: string, args: any) =>
-    tool === "get_issue" ? { parent: parents[args.key] } : { issues: args.query ? [] : issues }) as any;
+  const call = (async (_tool: string, args: any) =>
+    ({ issues: args.query.includes("parent IS EMPTY") ? issues.filter(i => i.key.startsWith("OA-") && !parents[i.key]) : [] })) as any;
   const find = () => findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, ["OA-70"]);
   assert.equal(await find(), "OA-2");
   parents["OA-2"] = "OA-60 Other";
   assert.equal(await find(), undefined);
+});
+
+test("a mention only in a description blocks instead of guessing or duplicating", async () => {
+  const call = (async (tool: string, args: any) =>
+    tool === "get_issue" ? { parent: "OA-70 x" } : { issues: args.query ? [{ key: "OA-5", title: "Canon template" }] : [] }) as any;
+  await assert.rejects(findIssue(call, "OMGCMS-1", "Me", [], undefined, undefined, ["OA-70"]), /OA-5 mentions OMGCMS-1 only in its description/);
+});
+
+test("says which board epic it cannot find", async () => {
+  const call = (async () => ({ issues: [{ key: "OA-1", title: "FE CMS tasks" }] })) as any;
+  assert.deepEqual((await cmsPlace(call, {})).missing, ["FE CMS bugs", "FE Alpaca tasks"]);
+});
+
+test("a delete that timed out but happened counts as done", async () => {
+  const slow = Object.assign(new Error("slow"), { name: "TimeoutError" });
+  const answering = (list: unknown[]) => (async (tool: string) => {
+    if (tool === "delete_time_entry") throw slow;
+    return { list };
+  }) as any;
+  await removeEntry(answering([]), "a", "2026-12-01");
+  await assert.rejects(removeEntry(answering([{ id: "a" }]), "a", "2026-12-01"), /slow/);
+});
+
+test("a busy answer, sent as a tool error, is waited out", async () => {
+  let hits = 0;
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    const busy = msg.method === "tools/call" && ++hits < 3;
+    const result = { isError: busy, content: [{ type: "text", text: busy ? "Too many requests in a short time. Wait a minute and try again." : "1" }] };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    assert.equal(await (await connect("t", 1000, [0, 0]))("log_time"), 1);
+    hits = -5;
+    await assert.rejects((await connect("t", 1000, [0]))("search_issues"), /try again in a minute/);
+  } finally {
+    server.close();
+  }
 });

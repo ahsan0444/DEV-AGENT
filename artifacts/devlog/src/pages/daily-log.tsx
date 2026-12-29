@@ -1057,8 +1057,8 @@ export default function DailyLog() {
             <AlertDialogTitle>Delete this entry?</AlertDialogTitle>
             <AlertDialogDescription>
               {pendingDelete && `${pendingDelete.startTime}–${pendingDelete.endTime} ${pendingDelete.ticketId}`}
-              {pendingDelete?.basecampSynced && ". Its Basecamp time entry is deleted too."}
-              {pendingDelete?.spunmeterSynced && ". Its SpunMeter time entry is deleted too."}
+              {(pendingDelete?.basecampSynced || pendingDelete?.spunmeterSynced) &&
+                ". Its time entry in Basecamp or SpunMeter is removed too. One you marked as logged by hand stays there."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

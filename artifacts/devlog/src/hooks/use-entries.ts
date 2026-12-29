@@ -73,9 +73,11 @@ export function useEntriesHooks(date: string) {
   // shows one with an Undo action instead, since delete is otherwise irreversible.
   const deleteMutation = useDeleteEntry({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (result) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
         queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
+        const warning = (result as { warning?: string } | undefined)?.warning;
+        if (warning) toast({ title: "Deleted here only", description: warning, variant: "destructive" });
       },
       onError: (err: any) => {
         toast({ title: "Error", description: err.message || "Failed to delete entry", variant: "destructive" });

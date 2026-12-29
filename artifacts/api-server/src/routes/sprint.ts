@@ -1,28 +1,24 @@
 // The Sprint screen: Jira tickets beside SpunMeter's, syncing, and QA's copies.
 import { Router, type Response } from "express";
 import { z } from "zod/v4";
-import { getCredential } from "../lib/credentials";
 import { jiraOpenTickets, jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
 import { sprintItem } from "../lib/sprint";
-import { configSchema, loadConfig, readSetting, writeSetting, turn, type SpunmeterConfig } from "../lib/sprint-config";
-import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../lib/sprint-sync";
-import { cmsPlace, connect, findQaEpic, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
+import { configSchema, loadConfig, readSetting, writeSetting, turn, forget, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
+import { apply, ensureQa, inspectAll, withoutQa, type Ctx, type Row, type Ticket } from "../lib/sprint-sync";
+import { cmsPlace, findQaEpic, isDown, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
 import { needsQa, parseStatuses } from "../lib/status";
 
 const router = Router();
 const CREATED = "spunmeterQaCreated";
 const CMS = 0;
 
-async function client(): Promise<Call> {
-  const token = await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
-  if (!token) throw new Error("SpunMeter credentials not configured");
-  return connect(token);
-}
-
 const project = (call: Call) =>
   call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false });
 
-async function context(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
+const context = (call: Call, cfg: SpunmeterConfig) =>
+  memo(`context ${JSON.stringify(cfg)}`, 2 * 60_000, () => freshContext(call, cfg));
+
+async function freshContext(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
   const [{ statuses }, me, qaEpic, scope, cms] = await Promise.all([
     project(call), whoName(call), cfg.qaEpic || findQaEpic(call), searchScope(call, cfg), cmsPlace(call, cfg),
   ]);
@@ -61,13 +57,14 @@ router.put("/config", async (req, res) => {
   const parsed = configSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   await writeSetting("spunmeterConfig", JSON.stringify(parsed.data));
+  forget();
   res.json({ config: parsed.data });
 });
 
 /** What the pickers offer, read live from both sides. */
 router.get("/options", async (req, res) => {
   try {
-    const call = await client();
+    const call = await spunmeter();
     const [info, epics, jira] = await Promise.all([
       project(call),
       call<{ epics: { key: string; title: string }[] }>("list_epics", { project: PROJECT }),
@@ -106,26 +103,21 @@ router.get("/tickets", async (req, res) => {
   }
 });
 
-const batch = z.object({ sprint: z.number().int().nonnegative(), keys: z.array(z.string()).min(1).max(20) });
+const batch = (max: number) =>
+  z.object({ sprint: z.number().int().nonnegative(), keys: z.array(z.string()).min(1).max(max) });
 
-/** Looks at, or syncs, a few tickets; each answers for itself. */
-async function each(call: Call, ctx: Ctx, tickets: Ticket[], run: typeof apply) {
-  const rows = [];
-  for (let i = 0; i < tickets.length; i += run === apply ? 1 : 5) {
-    rows.push(...await Promise.all(tickets.slice(i, i + (run === apply ? 1 : 5)).map(t =>
-      run(call, ctx, t).catch(err => ({ key: t.key, action: "cannot" as const, why: message(err) })))));
-  }
-  return rows;
-}
+const chosen = async (sprint: number, keys: string[]) => {
+  const wanted = new Set(keys);
+  return (await ticketsOf(sprint)).filter(t => wanted.has(t.key));
+};
 
 router.post("/inspect", async (req, res) => {
-  const parsed = batch.safeParse(req.body);
+  const parsed = batch(200).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   try {
-    const call = await client();
+    const call = await spunmeter();
     const ctx = await context(call, await loadConfig());
-    const tickets = (await ticketsOf(parsed.data.sprint)).filter(t => parsed.data.keys.includes(t.key));
-    res.json({ rows: await each(call, ctx, tickets, inspect) });
+    res.json({ rows: await inspectAll(call, ctx, await chosen(parsed.data.sprint, parsed.data.keys)) });
   } catch (err) {
     req.log.error(err);
     fail(res, err);
@@ -133,14 +125,24 @@ router.post("/inspect", async (req, res) => {
 });
 
 router.post("/sync", async (req, res) => {
-  const parsed = batch.safeParse(req.body);
+  const parsed = batch(10).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   const done = await turn();
   try {
-    const call = await client();
+    const call = await spunmeter();
     const ctx = await context(call, await loadConfig());
-    const tickets = (await ticketsOf(parsed.data.sprint)).filter(t => parsed.data.keys.includes(t.key));
-    res.json({ rows: await each(call, ctx, tickets, apply) });
+    const rows: Row[] = [];
+    let error: string | undefined;
+    // One at a time, and each answers for itself.
+    for (const t of await chosen(parsed.data.sprint, parsed.data.keys)) {
+      try {
+        rows.push(await apply(call, ctx, t));
+      } catch (err) {
+        if (isDown(err)) { error = message(err); break; }
+        rows.push({ key: t.key, action: "cannot", why: message(err) });
+      }
+    }
+    res.json({ rows, error });
   } catch (err) {
     req.log.error(err);
     fail(res, err);
@@ -163,11 +165,14 @@ router.post("/qa", async (req, res) => {
     const sprint = (await jiraSprints()).find(s => s.active);
     if (!sprint) throw new Error("Jira has no active sprint");
     const due = (await ticketsOf(sprint.id, true)).filter(t => !t.isEpic && needsQa(t.jiraStatus.name, cfg.statusMap));
-    const call = await client();
+    const call = await spunmeter();
     const ctx = await context(call, cfg);
     const created: { key: string; issue?: string; at: string }[] = [];
     const errors: string[] = [];
-    for (const t of due) {
+    // Those that have a copy are ruled out together; only the rest are looked at one by one.
+    const missing = due.length ? await withoutQa(call, ctx, due) : [];
+    if (dryRun) created.push(...missing.map(t => ({ key: t.key, at: new Date().toISOString() })));
+    for (const t of dryRun ? [] : missing) {
       try {
         const made = await ensureQa(call, ctx, t, dryRun);
         if (made.created) created.push({ key: t.key, issue: made.key, at: new Date().toISOString() });

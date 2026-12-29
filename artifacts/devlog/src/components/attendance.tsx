@@ -1,5 +1,5 @@
 // Check in, break and check out in SpunMeter, from the sidebar.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useSpunmeter } from "@/hooks/use-spunmeter";
 import { useToast } from "@/hooks/use-toast";
@@ -12,6 +12,10 @@ export function Attendance() {
   const [busy, setBusy] = useState(false);
   // Checking out ends the day, so it takes a second click.
   const [confirming, setConfirming] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => refetch(), 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [refetch]);
   if (!data?.configured) return null;
 
   const run = async (action: string) => {

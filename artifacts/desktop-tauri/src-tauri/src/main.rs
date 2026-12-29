@@ -115,14 +115,15 @@ fn load_or_create_encryption_key(data_dir: &std::path::Path) -> String {
     }
 }
 
-fn wait_for_server(port: u16) {
+fn wait_for_server(port: u16) -> bool {
     for _ in 0..150 {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    eprintln!("warning: backend didn't come up within 15s, loading window anyway");
+    eprintln!("warning: backend didn't come up within 15s");
+    false
 }
 
 /// Passed as one argument, never through a shell, so a URL cannot run anything.
@@ -194,9 +195,15 @@ fn main() {
             // fact that WE are what starts the server. So: no devUrl/windows
             // in tauri.conf.json; wait for readiness ourselves, then build
             // the window pointed at the backend explicitly.
-            wait_for_server(PORT);
-
-            let url = format!("http://localhost:{PORT}").parse().unwrap();
+            let url = if wait_for_server(PORT) {
+                format!("http://localhost:{PORT}")
+            } else {
+                format!(
+                    "data:text/html,<body style='font:16px sans-serif;padding:3rem'><h2>DevAgent could not start</h2><p>Quit and open it again. If it keeps happening, the reason is in server.log in {}</p>",
+                    data_dir.display()
+                )
+            };
+            let url = url.parse().expect("window address");
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
                 .title("DevAgent")
                 .inner_size(1440.0, 900.0)

@@ -215,6 +215,7 @@ async function probeGmail(overrides?: Record<string, string>): Promise<{ success
       secure: true,
       auth: { user: user.trim(), pass: pass.trim() },
       tls: { servername: "smtp.gmail.com" },  // SNI so the TLS cert is validated correctly
+      connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 8000,
     });
     await transporter.verify();
     return { success: true, message: `Connected as ${user}` };
@@ -281,7 +282,7 @@ async function probeSpunmeter(overrides?: Record<string, string>): Promise<{ suc
   try {
     const token = overrides?.apiToken ?? await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
     if (!token) return { success: false, message: "Token not configured" };
-    const me = await (await connect(token))<{ you: string; access: string }>("whoami");
+    const me = await (await connect(token, 7_000, []))<{ you: string; access: string }>("whoami");
     return /write/i.test(me.access)
       ? { success: true, message: `Connected as ${me.you.split(" <")[0]}` }
       : { success: false, message: "This token is read-only. Create one with write access." };
@@ -379,7 +380,13 @@ router.get("/services", async (req, res) => {
         let connectionMessage = "";
 
         if (configured) {
-          const probe = await probeMap[id]();
+          let timer: NodeJS.Timeout | undefined;
+          const probe = await Promise.race([
+            probeMap[id](),
+            new Promise<{ success: boolean; message: string }>(resolve => {
+              timer = setTimeout(() => resolve({ success: false, message: "No answer within 8 seconds" }), 8_000);
+            }),
+          ]).finally(() => clearTimeout(timer));
           connected = probe.success;
           connectionMessage = probe.message;
         }

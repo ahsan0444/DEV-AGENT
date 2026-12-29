@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
+import { apply, ensureQa, inspect, inspectAll, withoutQa, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
 import { parseStatuses } from "../src/lib/status.ts";
 
 const url = (key: string) => `https://x/browse/${key} - t`;
@@ -9,6 +9,7 @@ type Fake = { key: string; title: string; parent: string; status: string; assign
 /** A small SpunMeter: enough of search, read, create and change. */
 function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
   const writes: string[] = [];
+  const reads: string[] = [];
   const epics = [
     { key: "OA-1", title: "s207 Sprint Tasks", status: "In Progress" },
     { key: "OA-2", title: "QA Testing", status: "In Progress" },
@@ -16,13 +17,23 @@ function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
   const call = (async (tool: string, args: any) => {
     if (tool === "search_issues") {
       if (/type = Epic/.test(args.query ?? "")) return { issues: epics };
-      const parents = /parent IN \(([^)]*)\)/.exec(args.query ?? "")?.[1].split(", ")
-        ?? /parent = (\S+)/.exec(args.query ?? "")?.slice(1);
-      const text = args.text ?? JSON.parse(/text ~ (".*")/.exec(args.query)![1]);
-      return { issues: issues.filter(i => (!parents || parents.includes(i.parent)) && i.title.includes(text)) };
+      const query: string = args.query ?? "";
+      reads.push(query);
+      const parents = /parent IN \(([^)]*)\)/.exec(query)?.[1].split(", ") ?? /parent = (\S+)/.exec(query)?.slice(1);
+      const keys = /key IN \(([^)]*)\)/.exec(query)?.[1].split(", ");
+      const points = /storyPoints = ([\d.]+)/.exec(query)?.[1];
+      const words = args.text ? [args.text] : [...query.matchAll(/text ~ "([^"]*)"/g)].map(m => m[1]);
+      const finished = /statusCategory = done/.test(query);
+      return {
+        issues: issues.filter(i => (!finished || i.status === "Done") &&
+          (!parents || parents.includes(i.parent)) && (!/parent IS EMPTY/.test(query) || !i.parent)
+          && (!keys || keys.includes(i.key)) && (!points || i.storyPoints === Number(points))
+          && (!words.length || words.some(w => i.title.includes(w)))),
+      };
     }
     const found = issues.find(i => i.key === args.key);
     if (tool === "get_issue") {
+      reads.push(`get_issue ${args.key}`);
       return {
         ...found, statusCategory: { "To Do": "todo", "In Progress": "in_progress", Done: "done" }[found!.status],
         canMoveTo: ["To Do", "In Progress", "Done"].filter(s => s !== found!.status),
@@ -39,7 +50,7 @@ function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
     if (tool === "update_issue") found!.storyPoints = args.storyPoints;
     return {};
   }) as any;
-  return { call, writes };
+  return { call, writes, reads };
 }
 
 const ctx: Ctx = {
@@ -103,10 +114,44 @@ test("a ticket older than the search reaches is found in its own epic, not made 
 
 test("a CMS ticket is found in its own epics and never filed under a sprint", async () => {
   const cms = (over = {}) => ticket({ key: "CMS-1", title: url("CMS-1"), sprint: "", points: undefined, ...over });
-  const withBoard = { ...ctx, scope: ["OA-1"], boards: { CMS: { tasksEpic: "OA-40", bugsEpic: "OA-41", scope: ["OA-40", "OA-41", "OA-42"] } } };
+  const withBoard = { ...ctx, scope: ["OA-1"], boards: { CMS: { tasksEpic: "OA-40", bugsEpic: "OA-41", scope: ["OA-40", "OA-41", "OA-42"], missing: [] } } };
   const { call, writes } = spunmeter([{ key: "OA-10", title: url("CMS-1"), parent: "OA-42", status: "In Progress" }]);
   assert.deepEqual([(await inspect(call, withBoard, cms())).issue, writes.length], ["OA-10", 0]);
   const made = spunmeter([]);
   await apply(made.call, withBoard, cms({ isBug: true }));
   assert.match(made.writes[0], /"parent":"OA-41"/);
+});
+
+test("a CMS ticket once filed under a sprint epic is not made again", async () => {
+  const withBoard = { ...ctx, scope: ["OA-1"], boards: { CMS: { tasksEpic: "OA-40", bugsEpic: "OA-41", scope: ["OA-40", "OA-41"], missing: [] } } };
+  const { call } = spunmeter([{ key: "OA-10", title: url("CMS-1"), parent: "OA-1", status: "In Progress" }]);
+  assert.equal((await inspect(call, withBoard, ticket({ key: "CMS-1", sprint: "", points: undefined }))).issue, "OA-10");
+});
+
+test("a whole sprint is previewed in a few requests, with the same answers", async () => {
+  const tickets = Array.from({ length: 30 }, (_, n) => ticket({ key: `AA-${n + 1}`, title: url(`AA-${n + 1}`) }));
+  const made = tickets.slice(0, 20).map((t, n) => ({ key: `OA-${n + 200}`, title: t.title, parent: "OA-1", status: "In Progress", storyPoints: n < 10 ? 3 : 8 }));
+  const { call, writes, reads } = spunmeter(made);
+  const rows = await inspectAll(call, { ...ctx, scope: ["OA-1"] }, tickets);
+  assert.deepEqual(["none", "update", "create"].map(a => rows.filter(r => r.action === a).length), [10, 10, 10]);
+  assert.equal(writes.length, 0);
+  assert.ok(reads.length <= 8, `${reads.length} requests for 30 tickets: ${reads.join(" | ")}`);
+});
+
+test("QA tickets already there are ruled out together", async () => {
+  const { call, reads } = spunmeter([{ key: "OA-9", title: url("AA-1"), parent: "OA-2", status: "To Do" }]);
+  const missing = await withoutQa(call, ctx, [ticket(), ticket({ key: "AA-2", title: url("AA-2") })]);
+  assert.deepEqual(missing.map(t => t.key), ["AA-2"]);
+  assert.ok(reads.length <= 2);
+});
+
+test("when SpunMeter stays busy the preview stops instead of waiting for every ticket", async () => {
+  let asked = 0;
+  const call = (async (tool: string, args: any) => {
+    if (args.query?.includes("type = Epic")) return { issues: [{ key: "OA-1", title: "s207 Sprint Tasks" }] };
+    if (++asked > 1) throw new Error("SpunMeter is busy (too many requests); try again in a minute");
+    return { issues: [] };
+  }) as any;
+  await assert.rejects(inspectAll(call, { ...ctx, scope: ["OA-1"] }, [ticket(), ticket({ key: "AA-2" }), ticket({ key: "AA-3" })]), /busy/);
+  assert.ok(asked <= 3);
 });
