@@ -7,6 +7,7 @@
  *   Returns aggregated time data for the week/month containing `date`.
  */
 
+import { asJiraKey } from "../lib/sprint";
 import { Router } from "express";
 import { db, timeEntriesTable } from "@workspace/db";
 import { and, gte, lte } from "drizzle-orm";
@@ -16,7 +17,7 @@ import { dateRange } from "../lib/time.js";
 const router = Router();
 
 function normalizeTicket(raw: string): string {
-  return raw.trim().toUpperCase().replace(/\s*-\s*/, "-");
+  return asJiraKey(raw.trim().toUpperCase().replace(/\s*-\s*/, "-"));
 }
 
 router.get("/", async (req, res) => {
@@ -56,7 +57,6 @@ router.get("/", async (req, res) => {
     }
     const byTicket = [...ticketMap.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 15)
       .map(([ticket, hours]) => ({ ticket, hours: parseFloat(hours.toFixed(2)) }));
 
     // ── Hours per day ────────────────────────────────────────────────────────

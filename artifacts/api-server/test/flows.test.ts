@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reconcile, type LocalRow, type RemoteRow } from "../src/lib/reconcile.ts";
-import { isManagementItem, itemNamed, itemsMatching, setSprintConfig, sprintAt, sprintItems } from "../src/lib/sprint.ts";
+import { usableTicket, isManagementItem, itemNamed, itemsMatching, setSprintConfig, sprintAt, sprintItems } from "../src/lib/sprint.ts";
 import { hold, isHeld } from "../src/lib/sending.ts";
 
 const local = (ticketId: string, durationHours: number, over: Partial<LocalRow> = {}): LocalRow =>
@@ -60,4 +60,9 @@ test("the item's name and bare number are understood however they are spaced", (
   for (const typed of ["6874", "sprint-management", "Sprint  Management", "SPRINT_MANAGEMENT"]) assert.equal(itemNamed(typed)?.ticket, "OMGXI-6874", typed);
   assert.equal(itemNamed("687"), undefined);
   assert.equal(itemsMatching("omg 6874").length, 1);
+});
+
+test("a bare number or a key with words after it is not a ticket", () => {
+  for (const ok of ["OMGXI-1", "OA-30", "MISC", "CODE_REVIEW"]) assert.equal(usableTicket(ok), true, ok);
+  for (const bad of ["11237", "", "OMGXI-11237: X", "OMGXI - 1"]) assert.equal(usableTicket(bad), false, bad);
 });

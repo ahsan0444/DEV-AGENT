@@ -34,7 +34,7 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
-import { asJiraKey, itemNamed, sprintItems, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
+import { asJiraKey, itemNamed, usableTicket, sprintItems, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
 import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket, unescapeXml } from "../lib/dispatch.js";
@@ -69,8 +69,11 @@ function normalizeTicketId(raw: string): string {
   // "Sprint management" typed as the ticket means its key.
   return asJiraKey((itemNamed(raw)?.ticket ?? raw).trim().toUpperCase()
     .replace(/\s*-\s*/g, "-")                      // normalize spaces around any dash
-    .replace(/^([A-Z]+)\s+(\d+)$/, "$1-$2"));      // OMGXI 9263 → OMGXI-9263
+    .replace(/^([A-Z]+)\s+(\d+)$/, "$1-$2")       // OMGXI 9263 → OMGXI-9263
+    .replace(/^([A-Z]+(?: [A-Z]+)+)$/, label => label.replace(/ /g, "_"))); // Code review → CODE_REVIEW
 }
+
+const BAD_TICKET = "Type the full ticket, such as OMGXI-123, or a one-word label such as MISC.";
 
 // ─────────────────────────────────────────────────────────
 // parseBulkLogText
@@ -113,7 +116,8 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
 
     // ─ Date line detection ─
     // Handles: DD/MM/YY, DD/MM/YYYY, YYYY-MM-DD
-    const dmyMatch = line.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    // "30/12/26", or the header "Copy log" writes: "Daily Log – 30/12/2026".
+    const dmyMatch = line.match(/^(?:[A-Za-z ]+[–—:\-]\s*)?(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
     if (dmyMatch) {
       const [, d, m, y] = dmyMatch;
       const year = y.length === 2 ? `20${y}` : y;
@@ -136,7 +140,8 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
       continue;
     }
 
-    const [, rawStart, rawEnd, rest] = timeMatch;
+    const [, rawStart, rawEnd, raw] = timeMatch;
+    const rest = raw.replace(/^\[([^\]]+)\]/, "$1"); // "[OMGXI-1] text"
     const startTime = rawStart.padStart(5, "0");
     const endTime = rawEnd.padStart(5, "0");
     const durationHours = calcDuration(startTime, endTime);
@@ -164,7 +169,7 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
       } else {
         // Priority 3 — freeform label + separator (– — :):
         //   "Setup – desc"  |  "Setup: desc"  |  "Code Review – desc"
-        const m3 = rest.match(/^([A-Za-z][A-Za-z_\s]{0,40}?)\s*[–—:]\s*(.+)$/);
+        const m3 = rest.match(/^([A-Za-z][A-Za-z_\s]{0,40}?)(?:\s*[–—:]\s*|\s+-\s+)(.+)$/);
         if (m3) {
           // Convert label to an uppercase underscore key ("Code Review" → "CODE_REVIEW")
           ticketId = itemNamed(m3[1])?.ticket ?? m3[1].trim().toUpperCase().replace(/\s+/g, "_");
@@ -328,6 +333,8 @@ router.post("/", async (req, res) => {
   const { date, startTime, endTime, description } = parsed.data;
   const ticketId = normalizeTicketId(parsed.data.ticketId);
   const durationHours = calcDuration(startTime, endTime);
+  if (!usableTicket(ticketId)) return res.status(400).json({ error: BAD_TICKET });
+  if (!description.trim()) return res.status(400).json({ error: "Say what you worked on." });
 
   try {
     const sameDay = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
@@ -377,6 +384,11 @@ router.put("/:id", async (req, res) => {
     if (parsed.data.ticketId) {
       updates.ticketId = normalizeTicketId(parsed.data.ticketId);
     }
+    // An old row keeps its odd ticket; a new one is checked.
+    if (parsed.data.ticketId !== undefined && parsed.data.ticketId !== existing[0].ticketId && !usableTicket(updates.ticketId as string)) {
+      return res.status(400).json({ error: BAD_TICKET });
+    }
+    if (parsed.data.description !== undefined && !parsed.data.description.trim()) return res.status(400).json({ error: "Say what you worked on." });
 
     const start = (parsed.data.startTime || existing[0].startTime) as string;
     const end = (parsed.data.endTime || existing[0].endTime) as string;
@@ -1127,8 +1139,8 @@ Write a concise professional weekly summary (3-4 sentences MAX). Group related t
         aiEnhanced: true,
         weekStart: mondayStr,
         weekEnd: sundayStr,
-        totalHours: parseFloat(totalHours.toFixed(1)),
-        ticketBreakdown: sorted.map(([t, v]) => ({ ticket: t, hours: parseFloat(v.hours.toFixed(1)) })),
+        totalHours: parseFloat(totalHours.toFixed(2)),
+        ticketBreakdown: sorted.map(([t, v]) => ({ ticket: t, hours: parseFloat(v.hours.toFixed(2)) })),
       });
     } catch (err) {
       req.log.warn({ err }, "Groq weekly summary call failed");
@@ -1144,8 +1156,8 @@ Write a concise professional weekly summary (3-4 sentences MAX). Group related t
     aiEnhanced: false,
     weekStart: mondayStr,
     weekEnd: sundayStr,
-    totalHours: parseFloat(totalHours.toFixed(1)),
-    ticketBreakdown: sorted.map(([t, v]) => ({ ticket: t, hours: parseFloat(v.hours.toFixed(1)) })),
+    totalHours: parseFloat(totalHours.toFixed(2)),
+    ticketBreakdown: sorted.map(([t, v]) => ({ ticket: t, hours: parseFloat(v.hours.toFixed(2)) })),
   });
 });
 
@@ -1493,6 +1505,7 @@ async function submitDay(req: Request, res: Response) {
     emailError?: string;
     basecampPushed: number;
     basecampErrors: string[];
+    basecampNotes: string[];
     basecampSkipped: string[];
     totalEntries: number;
     plan: { entryId: number; date: string; ticketId: string; hours: number; todo: "existing" | "new" | "logged"; assign: boolean }[];
@@ -1500,6 +1513,7 @@ async function submitDay(req: Request, res: Response) {
     emailSent: false,
     basecampPushed: 0,
     basecampErrors: [],
+    basecampNotes: [],
     basecampSkipped: [],
     totalEntries: entries.length,
     plan: [],
@@ -1718,6 +1732,7 @@ async function submitDay(req: Request, res: Response) {
         labels: string[];
         sprintName: string;
         error?: string;
+        unknown?: boolean;
       }> {
         const [rawBaseUrl, email, jiraToken] = await Promise.all([
           getCredential("jira.baseUrl", "JIRA_BASE_URL"),
@@ -1744,7 +1759,7 @@ async function submitDay(req: Request, res: Response) {
           return { isMine: assigneeEmail.toLowerCase() === email.toLowerCase(), summary, issueType, labels, sprintName: sprint };
         } catch (err: any) {
           const msg: string = err?.response?.data?.errorMessages?.[0] || err?.response?.data?.message || err?.message || "Jira API error";
-          return { isMine: false, summary: "", issueType: "Task", labels: [], sprintName: "", error: msg };
+          return { isMine: false, summary: "", issueType: "Task", labels: [], sprintName: "", error: msg, unknown: err?.response?.status === 404 };
         }
       }
 
@@ -1993,6 +2008,11 @@ async function submitDay(req: Request, res: Response) {
           if (mine === undefined) {
             result.basecampErrors.push(`Couldn't ask Jira whether ${ticketNumber} is yours, so its to-do stays unassigned`);
           }
+          // A mistyped ticket must not become a to-do in the team's list.
+          if (!todo && !general && (await getJiraTicketInfo(ticketNumber)).unknown) {
+            result.basecampErrors.push(`Jira has no ticket ${ticketNumber}: nothing was created or logged. Correct the entry.`);
+            continue;
+          }
           if (dryRun) {
             planned(todo ? "existing" : "new", !!mine);
             continue;
@@ -2034,7 +2054,7 @@ async function submitDay(req: Request, res: Response) {
               todo = { listId: targetListId, todoId: newTodoId, assigneeId: mine ? userId : null, content: escapeXml(todoContent) };
               const listName = await fetchListName(targetListId);
               const listLabel = listName ? `"${listName}"` : `list ${targetListId}`;
-              result.basecampErrors.push(`Auto-created todo for ${ticketNumber} in ${listLabel}`);
+              result.basecampNotes.push(`Auto-created todo for ${ticketNumber} in ${listLabel}`);
             } else {
               result.basecampErrors.push(`Failed to create todo for ${ticketNumber} in list ${targetListId}`);
               continue;

@@ -464,7 +464,8 @@ router.post("/services/:service", async (req, res) => {
 
     // Test the connection with the newly saved credentials
     const probe = await probeMap[serviceId]();
-    res.json({ success: probe.success, message: probe.message });
+    // Kept even so (the service may just be unreachable), but never silently.
+    res.json({ success: probe.success, message: probe.success ? probe.message : `Saved, but it did not work: ${probe.message}` });
   } catch (err: any) {
     req.log.error(err);
     res.status(500).json({ error: err?.message || "Failed to save credentials" });

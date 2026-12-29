@@ -25,7 +25,7 @@ function table(rows: RegExpExecArray[], jiraBase: string): string {
     const spent = Math.max(0, minutes(end) - minutes(start));
     total += spent;
     // A sprint item's key names an unrelated ticket in Jira.
-    const name = jiraBase && /-\d+$/.test(ticket) && !sprintItem(ticket)
+    const name = jiraBase && /-\d+$/.test(ticket) && !sprintItem(ticket) && !/^OA-/i.test(ticket)
       ? `<a href="${escape(`${jiraBase}/browse/${ticket}`)}" style="color:#1d4ed8;text-decoration:none">${escape(ticket)}</a>`
       : escape(ticket);
     return `<tr><td style="${CELL};white-space:nowrap;color:#6b7280">${start} – ${end}</td>` +

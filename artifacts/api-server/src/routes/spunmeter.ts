@@ -302,10 +302,11 @@ router.post("/push", async (req, res) => {
       if (issues.get(ticket) || failed.has(ticket)) continue;
       try {
         const jira = await jiraTicket(ticket);
-        fresh.add(ticket);
-        if (dryRun) continue;
+        // "new" only when there is none anywhere we would look.
         let issue: string;
+        let made = true;
         if (cfg.logQa) {
+          if (dryRun) { fresh.add(ticket); continue; }
           issue = (await qaTicket(call, cfg, qaEpic, me, ticket, jira.title)).key!;
         } else {
           const board = await boardFor(call, cfg, ticket);
@@ -319,15 +320,18 @@ router.post("/push", async (req, res) => {
           const skip = await notMine(call, qaEpic, ticket, me, places);
           const find = () => findIssue(call, ticket, me, [], async () => jira.sprint, skip, [parent, ...places]);
           // The search covers recent sprints only; an older sprint's own epic is checked too.
-          issue = (places.includes(parent) ? undefined : await find())
-            ?? (board ? await findAnywhere(call, ticket, me, qaEpic) : undefined)
-            ?? await createIssue(call, {
+          const older = (places.includes(parent) ? undefined : await find())
+            ?? (board ? await findAnywhere(call, ticket, me, qaEpic) : undefined);
+          made = !older;
+          if (dryRun && made) { fresh.add(ticket); continue; }
+          issue = older ?? await createIssue(call, {
             ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint, find,
           });
         }
+        if (made) fresh.add(ticket);
         issues.set(ticket, issue);
         known.set(`${mode} ${ticket}`, { issue, at: Date.now() });
-        created.push(`${issue} for ${ticket}`);
+        if (made) created.push(`${issue} for ${ticket}`);
       } catch (err) {
         failed.set(ticket, `no issue, and one could not be created (${err instanceof Error ? err.message : err})`);
       }

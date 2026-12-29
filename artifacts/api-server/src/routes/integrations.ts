@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { storyPointsField } from "../lib/jira";
 import { SPRINT_FIELDS, itemsMatching, sprintItem, sprintName } from "../lib/sprint";
+import { unescapeXml } from "../lib/dispatch";
 import axios from "axios";
 import { getCredential } from "../lib/credentials.js";
 
@@ -137,7 +138,7 @@ router.get("/jira/my-tickets", async (req, res) => {
 
     const tickets = (resp.data.issues || []).map((issue: any) => ({
       key: issue.key,
-      summary: issue.fields.summary,
+      summary: sprintItem(issue.key)?.name ?? issue.fields.summary,
       status: issue.fields.status.name,
       statusCategory: issue.fields.status.statusCategory?.name || "To Do",
       issueType: issue.fields.issuetype?.name || "",
@@ -259,7 +260,7 @@ router.get("/basecamp/todo-lists", async (_req, res) => {
       const listBlocks = [...String(result.value.data).matchAll(/<todo-list>([\s\S]*?)<\/todo-list>/g)];
       for (const block of listBlocks) {
         const id = block[1].match(/<id[^>]*>(\d+)<\/id>/)?.[1];
-        const name = block[1].match(/<name>([\s\S]*?)<\/name>/)?.[1];
+        const name = unescapeXml(block[1].match(/<name>([\s\S]*?)<\/name>/)?.[1] ?? "");
         if (id && name) lists.push({ id, name });
       }
     }

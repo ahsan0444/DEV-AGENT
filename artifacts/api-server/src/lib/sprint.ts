@@ -67,3 +67,6 @@ export function sprintAt(sprints: { name?: string; startDate?: string; state?: s
     .sort((a, b) => b.startDate!.localeCompare(a.startDate!))[0];
   return started ? Number(started.name!.match(/\d+/)![0]) : undefined;
 }
+
+/** A ticket key, or a label such as MISC. A bare number or a key with words after it is neither. */
+export const usableTicket = (ticket: string) => /^[A-Z][A-Z0-9_]*(-\d+)?$/.test(ticket);

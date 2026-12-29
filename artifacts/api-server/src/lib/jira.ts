@@ -121,8 +121,11 @@ export async function jiraTicket(key: string) {
   if (!base || !email || !token) throw new Error("Jira is not configured");
   const options = { auth: { username: email, password: token }, timeout: 30_000 };
   const pointsField = await storyPointsField(base, options);
+  const unknown = (err: any): never => {
+    throw err?.response?.status === 404 ? new Error(`Jira has no ticket ${key}`) : err;
+  };
   const [issue, mine] = await Promise.all([
-    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: ["summary", "issuetype", "status", "assignee", "timeoriginalestimate", SPRINT_FIELDS, pointsField].filter(Boolean).join(",") } }),
+    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: ["summary", "issuetype", "status", "assignee", "timeoriginalestimate", SPRINT_FIELDS, pointsField].filter(Boolean).join(",") } }).catch(unknown),
     // Is, or ever was, assigned to me: reviewing or discussing a ticket doesn't make it mine.
     axios.get(`${base}/rest/api/3/search/jql`, { ...options, params: { jql: `key = "${key}" AND assignee WAS currentUser()`, fields: "key" } }),
   ]);
