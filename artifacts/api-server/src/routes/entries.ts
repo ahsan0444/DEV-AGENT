@@ -22,7 +22,7 @@
 
 import { Router, type Request, type Response } from "express";
 import { db, timeEntriesTable, settingsTable } from "@workspace/db";
-import { eq, gte, lte, and, inArray, desc } from "drizzle-orm";
+import { eq, gte, lte, and, inArray, desc, lt } from "drizzle-orm";
 import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
@@ -499,6 +499,13 @@ router.delete("/:id", async (req, res) => {
 // Returns last 10 distinct ticket IDs used in the past 7 days
 // for the autocomplete "Recent" dropdown in the entry modal.
 // ─────────────────────────────────────────────────────────
+// Whether the day's email has gone, so the page can say so.
+router.get("/sent", async (req, res) => {
+  const date = String(req.query.date ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Invalid date" });
+  res.json({ sentAt: (await getSetting(`emailSent:${date}`, "")) || null });
+});
+
 router.get("/recent-tickets", async (req, res) => {
   try {
     const sevenDaysAgo = new Date();
@@ -506,21 +513,24 @@ router.get("/recent-tickets", async (req, res) => {
     const sevenDaysAgoStr = sevenDaysAgo.toISOString().slice(0, 10);
 
     const rows = await db
-      .select({ ticketId: timeEntriesTable.ticketId })
+      .select({ ticketId: timeEntriesTable.ticketId, description: timeEntriesTable.description })
       .from(timeEntriesTable)
       .where(gte(timeEntriesTable.date, sevenDaysAgoStr));
 
     // Deduplicate while preserving most-recent-first order
     const seen = new Set<string>();
     const recent: string[] = [];
+    // What was last written for each, so repeating it takes one pick.
+    const last: Record<string, string> = {};
     for (const row of rows.reverse()) {
       if (!seen.has(row.ticketId) && recent.length < 10) {
         seen.add(row.ticketId);
         recent.push(row.ticketId);
+        last[row.ticketId] = row.description;
       }
     }
 
-    res.json({ tickets: recent });
+    res.json({ tickets: recent, last });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Failed to fetch recent tickets" });
@@ -935,9 +945,9 @@ router.post("/standup", async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
   const today = parsed.data.date;
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0, 10);
+  // The last day worked: on a Monday that is Friday, not Sunday.
+  const earlier: { date: string }[] = await db.select({ date: timeEntriesTable.date }).from(timeEntriesTable).where(lt(timeEntriesTable.date, today));
+  const yesterdayStr = earlier.map(e => e.date).sort().at(-1) ?? "";
 
   const [todayEntries, yesterdayEntries] = await Promise.all([
     db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, today)),
@@ -1143,7 +1153,8 @@ router.post("/validate-day", async (req, res) => {
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i];
     const b = sorted[i + 1];
-    const gap = calcDuration(a.endTime, b.startTime);
+    const lunch = Math.max(0, calcDuration(a.endTime > "13:00" ? a.endTime : "13:00", b.startTime < "14:00" ? b.startTime : "14:00"));
+    const gap = calcDuration(a.endTime, b.startTime) - lunch;
     if (gap > 0.75) {
       warnings.push({
         type: "gap",
@@ -1313,10 +1324,7 @@ async function buildEmailContent(
 ): Promise<{ subject: string; body: string; fromEmail: string; toEmails: string; ccEmails: string }> {
   const gmailUser = (await getCredential("gmail.user", "GMAIL_USER")) ?? "";
   const greeting = await getSetting("emailGreeting", "AOA Sir,");
-  const signature = await getSetting(
-    "emailSignature",
-    "Regards,\nAhsan Zaheer (Senior Software Engineer)\nJin Technologies Private Limited\nhttp://www.jintech.com"
-  );
+  const signature = await getSetting("emailSignature", "");
   const toEmails = await getSetting("emailRecipients", process.env.EMAIL_RECIPIENTS ?? "");
   const ccEmails = await getSetting("emailCc", "");
 

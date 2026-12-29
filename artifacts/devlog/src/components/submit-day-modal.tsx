@@ -10,6 +10,7 @@
  * never sends without an explicit action, and keeps warnings visible rather
  * than collapsed.
  */
+import { useGetServicesStatus } from "@workspace/api-client-react/src/generated/api";
 import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSpunmeter } from "@/hooks/use-spunmeter";
@@ -59,6 +60,9 @@ interface SubmitDayModalProps {
 type Phase = "confirm" | "dispatching" | "results";
 type PreviewState = "idle" | "loading" | "ready" | "error";
 
+/** Edited emails not sent yet, by day. */
+const drafts = new Map<string, { subject: string; body: string }>();
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function SubmitDayModal({
@@ -66,7 +70,9 @@ export function SubmitDayModal({
 }: SubmitDayModalProps) {
   const label = useTicketLabel();
   const [sendEmail, setSendEmail] = useState(true);
-  const [pushToBasecamp, setPushToBasecamp] = useState(true);
+  const [basecampTicked, setPushToBasecamp] = useState(true);
+  const basecamp = useGetServicesStatus({ query: { staleTime: 60_000 } as never }).data?.services.find(s => s.id === "basecamp")?.configured !== false;
+  const pushToBasecamp = basecamp && basecampTicked;
   const spunmeter = useSpunmeter().data?.configured;
   const queryClient = useQueryClient();
   const [pushToSpunmeter, setPushToSpunmeter] = useState(true);
@@ -133,8 +139,9 @@ export function SubmitDayModal({
       if (!resp.ok) throw new Error("Preview generation failed");
       const data: EmailPreview = await resp.json();
       setEmailPreview(data);
-      setEditedSubject(data.subject);
-      setEditedBody(data.body);
+      const draft = attempt === 0 ? drafts.get(date) : undefined;
+      setEditedSubject(draft?.subject ?? data.subject);
+      setEditedBody(draft?.body ?? data.body);
       // Sending a second time has to be a deliberate tick.
       if (data.alreadySentAt && attempt === 0) setSendEmail(false);
       setPreviewState("ready");
@@ -142,6 +149,15 @@ export function SubmitDayModal({
       setPreviewState("error");
     }
   }, [date]);
+
+  useEffect(() => {
+    if (previewState !== "ready" || !emailPreview) return;
+    if (editedBody === emailPreview.body && editedSubject === emailPreview.subject) drafts.delete(date);
+    else drafts.set(date, { subject: editedSubject, body: editedBody });
+  }, [previewState, emailPreview, editedBody, editedSubject, date]);
+  useEffect(() => {
+    if (submitResult?.emailSent) drafts.delete(date);
+  }, [submitResult, date]);
 
   // Load the preview once, as soon as email sending is on — never blocks the checkbox itself.
   useEffect(() => {
@@ -222,7 +238,7 @@ export function SubmitDayModal({
     <Dialog
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open && phase !== "dispatching") onClose();
+        if (!open && phase !== "dispatching" && !(phase === "results" && spunWaiting)) onClose();
       }}
     >
       <DialogContent onInteractOutside={e => e.preventDefault()} className="sm:max-w-[760px] bg-card border-border overflow-hidden p-0 max-h-[85vh] flex flex-col">
@@ -312,7 +328,7 @@ export function SubmitDayModal({
                       Already sent {new Date(emailPreview.alreadySentAt).toLocaleString()}. Tick the box to send it again.
                     </p>
                   )}
-                  <div className="flex items-center space-x-3">
+                  {basecamp && <div className="flex items-center space-x-3">
                     <Checkbox id="basecamp" checked={pushToBasecamp} onCheckedChange={(c) => setPushToBasecamp(c as boolean)} />
                     <Label htmlFor="basecamp" className="text-sm cursor-pointer flex items-center gap-2">
                       <DatabaseZap className="w-3.5 h-3.5 text-muted-foreground" /> Sync to Basecamp
@@ -322,7 +338,7 @@ export function SubmitDayModal({
                         {entries.length - alreadySynced} to push{alreadySynced > 0 ? ` · ${alreadySynced} already synced` : ""}
                       </span>
                     )}
-                  </div>
+                  </div>}
                   {spunmeter && (
                     <div className="flex items-center space-x-3">
                       <Checkbox id="spunmeter" checked={pushToSpunmeter} onCheckedChange={(c) => setPushToSpunmeter(c as boolean)} />
@@ -427,7 +443,7 @@ export function SubmitDayModal({
               {/* Actions */}
               <div className="px-6 py-4 flex items-center gap-2 border-t border-border shrink-0">
                 <Button variant="outline" onClick={onClose}>Cancel</Button>
-                {previewState === "error" ? (
+                {previewState === "error" && sendEmail ? (
                   <Button onClick={() => dispatchNow(false)} className="ml-auto bg-primary hover:bg-primary/90 shadow-lg shadow-primary/20 gap-2">
                     <Send className="w-4 h-4" /> Send without preview
                   </Button>
@@ -435,7 +451,7 @@ export function SubmitDayModal({
                   <Button
                     onClick={() => dispatchNow(sendEmail && previewState === "ready")}
                     disabled={!canDispatch}
-                    className={`ml-auto shadow-lg gap-2 min-w-[150px] ${hasBlockingWarning ? "bg-amber-600 hover:bg-amber-500 shadow-amber-600/20" : "bg-primary hover:bg-primary/90 shadow-primary/20"}`}
+                    className={`ml-auto shadow-lg gap-2 min-w-[150px] ${hasBlockingWarning ? "bg-amber-700 hover:bg-amber-600 text-white shadow-amber-700/20" : "bg-primary hover:bg-primary/90 shadow-primary/20"}`}
                   >
                     {previewBlocksDispatch ? (
                       <><Loader2 className="w-4 h-4 animate-spin" /> Generating preview…</>
@@ -488,7 +504,7 @@ export function SubmitDayModal({
                   {hasErrors
                     ? <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
                     : <CheckCircle className="w-5 h-5 text-green-600 dark:text-green-400" />}
-                  {hasErrors ? "Dispatched with issues" : "Dispatched!"}
+                  {spunWaiting ? "Still logging to SpunMeter…" : hasErrors ? "Dispatched with issues" : "Dispatched!"}
                 </DialogTitle>
                 <DialogDescription className="text-muted-foreground text-sm">
                   {submitResult.totalEntries} {submitResult.totalEntries === 1 ? "entry" : "entries"} processed
@@ -538,8 +554,9 @@ export function SubmitDayModal({
               <div className="flex justify-end border-t border-border pt-4">
                 <Button
                   autoFocus
+                  disabled={spunWaiting}
                   onClick={onClose}
-                  className={hasErrors ? "bg-amber-600 hover:bg-amber-500" : "bg-green-700 hover:bg-green-600"}
+                  className={hasErrors ? "bg-amber-700 hover:bg-amber-600 text-white" : "bg-green-700 hover:bg-green-600 text-white"}
                 >
                   Done
                 </Button>

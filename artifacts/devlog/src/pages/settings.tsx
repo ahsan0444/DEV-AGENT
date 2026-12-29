@@ -14,7 +14,6 @@ import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Layout } from "@/components/layout";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useGetServicesStatus, useGetBasecampTodoLists } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
@@ -78,7 +77,7 @@ const settingsSchema = z.object({
   basecampTodoListIds: z.array(z.string()).min(1, "Pick at least one sprint list"),
   basecampPermanentListIds: z.array(z.string()).optional(),
   emailGreeting: z.string().min(1, "Greeting is required"),
-  emailSignature: z.string().min(1, "Signature is required"),
+  emailSignature: z.string(),
   workdayStart: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   workdayEnd: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   targetHoursPerDay: z.coerce.number().min(1, "Must be at least 1").max(24, "Must be 24 or less"),
@@ -327,7 +326,7 @@ export default function SettingsPage() {
       basecampTodoListIds: [],
       basecampPermanentListIds: [],
       emailGreeting: "AOA Sir,",
-      emailSignature: "Regards,\nAhsan Zaheer (Senior Software Engineer)\nJin Technologies Private Limited\nhttp://www.jintech.com",
+      emailSignature: "",
       workdayStart: "09:00",
       workdayEnd: "17:00",
       targetHoursPerDay: 8,
@@ -346,7 +345,7 @@ export default function SettingsPage() {
         basecampPermanentListIds: settings.basecampPermanentListIds || [],
         emailGreeting: settings.emailGreeting || "AOA Sir,",
         emailSignature: settings.emailSignature ||
-          "Regards,\nAhsan Zaheer (Senior Software Engineer)\nJin Technologies Private Limited\nhttp://www.jintech.com",
+          "",
         workdayStart: settings.workdayStart || "09:00",
         workdayEnd: settings.workdayEnd || "17:00",
         targetHoursPerDay: settings.targetHoursPerDay ?? 8,
@@ -379,7 +378,7 @@ export default function SettingsPage() {
   const needsAttention = requiredServices.filter(s => s.configured && !s.connected).length;
 
   return (
-    <Layout>
+    <>
       <div className="h-full overflow-y-auto">
         <div className="max-w-3xl mx-auto px-4 sm:px-8 py-8 space-y-6">
 
@@ -497,7 +496,7 @@ export default function SettingsPage() {
             </Card>
             </TabsContent>
 
-            <TabsContent value="config" className="mt-4">
+            <TabsContent value="config" forceMount className="mt-4 data-[state=inactive]:hidden">
             {/* ─ App configuration ─ */}
             <Card>
               <CardHeader className="pb-3">
@@ -587,7 +586,7 @@ export default function SettingsPage() {
                       <FormSection
                         icon={Clock}
                         title="Workday"
-                        description='Drives the "Crushing it / Behind" status, the Analytics target line, and Basecamp-pull time estimates.'
+                        description="Sets the day view, the end-of-day reminder, the Analytics target line and Basecamp-pull time estimates."
                       >
                         <div className="grid grid-cols-3 gap-3">
                           <FormField
@@ -728,7 +727,8 @@ export default function SettingsPage() {
                         />
                       </FormSection>
 
-                      <div className="flex justify-end pt-1">
+                      <div className="sticky bottom-0 -mx-2 flex items-center justify-end gap-3 border-t border-border bg-card px-2 py-3">
+                        {form.formState.isDirty && <span className="text-xs text-amber-600 dark:text-amber-400">Unsaved changes</span>}
                         <Button type="submit" disabled={isUpdating} className="bg-primary hover:bg-primary/90 shadow-lg shadow-primary/20 gap-2">
                           <Save className="w-4 h-4" />
                           {isUpdating ? "Saving..." : "Save Settings"}
@@ -756,6 +756,6 @@ export default function SettingsPage() {
           // Keep modal open to show result — user closes manually
         }}
       />
-    </Layout>
+    </>
   );
 }

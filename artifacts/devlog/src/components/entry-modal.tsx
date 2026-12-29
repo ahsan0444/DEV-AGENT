@@ -12,6 +12,7 @@
  *   - AI description enhancer: sparkles button expands short descriptions via Groq
  */
 
+import { useToast } from "@/hooks/use-toast";
 import { useState, useEffect, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,7 @@ export function EntryModal({
   });
 
   const recentTickets = recentData?.tickets ?? [];
+  const lastWritten = (recentData as { last?: Record<string, string> } | undefined)?.last;
   const isSearchMode = debouncedTicket.length >= 3;
   // Covers both "waiting out the debounce" and "request in flight" — previously
   // neither was shown, so the dropdown displayed stale "Recent" results the whole
@@ -100,7 +102,7 @@ export function EntryModal({
   // Determine dropdown content
   const dropdownItems: Array<{ key: string; summary?: string; isRecent?: boolean }> = isSearchMode
     ? (searchResults ?? []).slice(0, 8).map(t => ({ key: t.key, summary: t.summary }))
-    : recentTickets.slice(0, 6).map(k => ({ key: k, isRecent: true }));
+    : recentTickets.slice(0, 6).map(k => ({ key: k, summary: lastWritten?.[k], isRecent: true }));
 
   // Computed directly from render-time state — this used to be mirrored into its
   // own `showDropdown` state via an effect, which added a full extra render (and
@@ -150,6 +152,8 @@ export function EntryModal({
     }
   }, [isOpen, initialData, prefilledTicket, prefilledDesc, continuedFromTime, prefilledEnd]);
 
+  const { toast } = useToast();
+  const descRef = useRef<HTMLTextAreaElement>(null);
   const applyQuickDuration = (minutes: number) => setEndTime(addMinutes(startTime, minutes));
 
   const selectDropdownItem = (item: typeof dropdownItems[0]) => {
@@ -188,6 +192,7 @@ export function EntryModal({
         body: JSON.stringify({ ticketId, description }),
       });
       const data = await r.json();
+      if (!data.aiEnhanced) toast({ title: "Nothing to expand", description: "AI expands short notes (under 8 words) and needs a Groq key in Settings." });
       if (data.enhanced && data.aiEnhanced) {
         setDescription(data.enhanced);
         setEnhancedOnce(true);
@@ -214,31 +219,37 @@ export function EntryModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent onInteractOutside={e => e.preventDefault()} className="sm:max-w-2xl p-0 gap-0 bg-card border-border text-foreground overflow-hidden flex flex-col max-h-[90vh]">
+      <DialogContent
+        onInteractOutside={e => e.preventDefault()}
+        // Esc closes the ticket list first, not the form with what was typed.
+        onEscapeKeyDown={e => { if (dropdownOpen) { e.preventDefault(); setTicketFocused(false); } }}
+        // With the ticket already known, typing starts at the description.
+        onOpenAutoFocus={e => { if (initialData || prefilledTicket) { e.preventDefault(); descRef.current?.focus(); } }}
+        className="sm:max-w-2xl p-0 gap-0 bg-card border-border text-foreground overflow-hidden flex flex-col max-h-[90vh]">
         <DialogHeader className="px-6 py-4 border-b border-border space-y-0.5">
           <DialogTitle className="text-lg font-bold tracking-tight">
-            {initialData ? "Edit Time Entry" : continuedFromTime ? "Continue from Last" : "Log Work"}
+            {initialData ? "Edit Time Entry" : "Log Work"}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground text-xs">
             {initialData
               ? "Update your logged time."
-              : continuedFromTime
-              ? `Starting from ${continuedFromTime} — pick an end time and fill in what you worked on.`
               : "Record time spent on a ticket or task."}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+        <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col"
+          onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); e.currentTarget.requestSubmit(); } }}>
         <div className="flex-1 overflow-y-auto px-6 py-6 space-y-5">
           {/* Time row */}
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Start</Label>
+              <Label htmlFor="entry-start" className="text-xs uppercase tracking-wider text-muted-foreground">Start</Label>
               <div className="relative">
                 <Clock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
                   type="time"
                   required
+                  id="entry-start"
                   value={startTime}
                   onChange={e => setStartTime(e.target.value)}
                   className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono"
@@ -246,12 +257,13 @@ export function EntryModal({
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">End</Label>
+              <Label htmlFor="entry-end" className="text-xs uppercase tracking-wider text-muted-foreground">End</Label>
               <div className="relative">
                 <Clock className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
                   type="time"
                   required
+                  id="entry-end"
                   value={endTime}
                   onChange={e => setEndTime(e.target.value)}
                   className="pl-9 bg-muted border-border focus-visible:ring-primary/50 font-mono"
@@ -286,10 +298,11 @@ export function EntryModal({
 
           {/* Ticket ID with autocomplete */}
           <div className="space-y-1.5">
-            <Label className="text-xs uppercase tracking-wider text-muted-foreground">Ticket ID</Label>
+            <Label htmlFor="entry-ticket" className="text-xs uppercase tracking-wider text-muted-foreground">Ticket ID</Label>
             <div className="relative" ref={ticketRef}>
               <Tag className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground z-10" />
               <Input
+                id="entry-ticket"
                 placeholder="e.g. OMGXI-8771"
                 required
                 value={ticketId}
@@ -351,7 +364,7 @@ export function EntryModal({
           {/* Description with AI enhancer */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Description</Label>
+              <Label htmlFor="entry-description" className="text-xs uppercase tracking-wider text-muted-foreground">Description</Label>
               <button
                 type="button"
                 onClick={enhanceDescription}
@@ -368,6 +381,8 @@ export function EntryModal({
               </button>
             </div>
             <Textarea
+              id="entry-description"
+              ref={descRef}
               placeholder="What did you work on?"
               required
               rows={3}

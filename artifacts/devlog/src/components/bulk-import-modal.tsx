@@ -19,6 +19,7 @@
  * invalid rows are always shown and always actionable.
  */
 
+import { useLocation } from "wouter";
 import { useState, useEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBulkParseEntries, useBulkImportEntries } from "@workspace/api-client-react/src/generated/api";
@@ -280,12 +281,11 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
     setUnparsedLines(prev => prev.filter(x => x !== u));
   };
 
-  /** Copies the date so the user can jump there via the date navigator — this modal has no route to navigate directly. */
+  const [, navigate] = useLocation();
   const goToDate = (date: string) => {
     if (!date) return;
-    navigator.clipboard.writeText(date).then(() => {
-      toast({ title: "Date copied", description: `${date} — paste into the date navigator to jump there.` });
-    });
+    onClose();
+    navigate(`/?date=${date}`);
   };
 
   // Cmd/Ctrl+Enter triggers the primary action for the current phase.

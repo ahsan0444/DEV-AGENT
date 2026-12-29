@@ -13,7 +13,7 @@ import { Attendance } from "@/components/attendance";
 import { useState, useEffect, Fragment } from "react";
 import { Link, useLocation } from "wouter";
 import { useTheme } from "next-themes";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   LayoutDashboard, Settings, BarChart2, Menu, X,
   CheckCircle2, AlertTriangle, XCircle, Loader2, Sun, Moon, Keyboard, RefreshCw,
@@ -91,7 +91,9 @@ function useIntegrationHealth(): { tone: HealthTone; label: string } {
   if (isError || !data) return { tone: "error", label: "Can't reach API" };
 
   const services = data.services ?? [];
-  const required = services.filter((s) => !OPTIONAL_SERVICES.has(s.id));
+  // Either place for time logs will do, so Basecamp isn't missed by a SpunMeter user.
+  const spun = services.some((s) => s.id === "spunmeter" && s.configured);
+  const required = services.filter((s) => !OPTIONAL_SERVICES.has(s.id) && !(spun && s.id === "basecamp" && !s.configured));
   const broken = required.find((s) => s.configured && !s.connected);
   const unset = required.find((s) => !s.configured);
 
@@ -115,7 +117,7 @@ function HealthChip({ onNavigate }: { onNavigate: () => void }) {
     <Link href="/settings" onClick={onNavigate} className="block">
       <div className="flex items-center gap-2 px-2 py-2 bg-muted/30 rounded-lg border border-border md:justify-center lg:justify-start hover:bg-muted/50 transition-colors">
         <Icon className={cn("w-3.5 h-3.5 shrink-0", className, health.tone === "checking" && "animate-spin motion-reduce:animate-none")} />
-        <span className={cn("text-[11px] md:hidden lg:block truncate", className)}>{health.label}</span>
+        <span className={cn("text-[11px] truncate", className)}>{health.label}</span>
       </div>
     </Link>
   );
@@ -246,8 +248,14 @@ function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (
         <CommandEmpty>No matching command.</CommandEmpty>
         <CommandGroup heading="Navigate">
           <CommandItem onSelect={() => run(() => navigate("/"))}>Daily Log</CommandItem>
+          <CommandItem onSelect={() => run(() => navigate("/sprint"))}>Sprint</CommandItem>
           <CommandItem onSelect={() => run(() => navigate("/analytics"))}>Analytics</CommandItem>
           <CommandItem onSelect={() => run(() => navigate("/settings"))}>Settings — Services &amp; Configuration</CommandItem>
+        </CommandGroup>
+        <CommandGroup heading="Actions">
+          {([["new", "New entry"], ["dispatch", "Dispatch day"], ["draft", "Draft my day"], ["import", "Paste a log"], ["spunmeter", "Sync with SpunMeter"], ["basecamp", "Sync with Basecamp"]] as const).map(([id, label]) => (
+            <CommandItem key={id} onSelect={() => run(() => navigate(`/?do=${id}`))}>{label}</CommandItem>
+          ))}
         </CommandGroup>
         <CommandGroup heading="Appearance">
           {THEME_OPTIONS.filter(o => o.value !== resolvedTheme).map(opt => (
@@ -277,18 +285,9 @@ function PageTransition({ routeKey, children }: { routeKey: string; children: Re
   }
 
   return (
-    <AnimatePresence mode="wait">
-      <motion.div
-        key={routeKey}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -6 }}
-        transition={{ duration: 0.18, ease: [0.215, 0.61, 0.355, 1] }}
-        className="flex-1 min-h-0 flex flex-col"
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <motion.div key={routeKey} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18 }} className="flex-1 min-h-0 flex flex-col">
+      {children}
+    </motion.div>
   );
 }
 
@@ -336,14 +335,14 @@ export function Layout({ children }: LayoutProps) {
           "glass-sidebar flex flex-col z-40 transition-all duration-300",
           "fixed lg:relative inset-y-0 left-0",
           mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
-          "w-56 md:w-16 lg:w-56"
+          "w-56"
         )}
       >
         {/* Brand header */}
-        <div className="h-14 flex items-center px-3 md:px-0 md:justify-center lg:px-4 lg:justify-start border-b border-border shrink-0">
+        <div className="h-14 flex items-center px-3 lg:px-4 border-b border-border shrink-0">
           <div className="flex items-center gap-2.5">
             <DevAgentIcon className="w-7 h-7 shrink-0" />
-            <span className="font-bold tracking-tight text-sm text-foreground md:hidden lg:block">
+            <span className="font-bold tracking-tight text-sm text-foreground">
               Dev<span className="text-primary">Agent</span>
             </span>
           </div>
@@ -369,8 +368,7 @@ export function Layout({ children }: LayoutProps) {
                 <div
                   className={cn(
                     "flex items-center gap-3 px-2.5 py-2 rounded-r-md transition-all duration-200 cursor-pointer relative border-l-2",
-                    "md:justify-center lg:justify-start",
-                    isActive
+                                        isActive
                       ? "text-primary bg-muted border-l-primary"
                       : "text-muted-foreground hover:text-foreground hover:bg-accent/40 border-l-transparent"
                   )}
@@ -378,7 +376,7 @@ export function Layout({ children }: LayoutProps) {
                   aria-current={isActive ? "page" : undefined}
                 >
                   <item.icon className="w-4 h-4 relative z-10 shrink-0" />
-                  <span className="font-medium text-sm relative z-10 md:hidden lg:block">{item.label}</span>
+                  <span className="font-medium text-sm relative z-10">{item.label}</span>
                 </div>
               </Link>
             );
@@ -390,11 +388,11 @@ export function Layout({ children }: LayoutProps) {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="flex items-center gap-3 px-2 py-2 rounded-lg w-full text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-all duration-200 md:justify-center lg:justify-between"
+            className="flex items-center gap-3 px-2 py-2 rounded-lg w-full text-muted-foreground hover:text-foreground hover:bg-accent/40 transition-all duration-200 justify-between"
           >
             <span className="flex items-center gap-3">
               <Keyboard className="w-4 h-4 shrink-0" />
-              <span className="font-medium text-sm md:hidden lg:block">Commands</span>
+              <span className="font-medium text-sm">Commands</span>
             </span>
             <kbd className="hidden lg:inline px-1.5 py-0.5 rounded bg-muted border border-border font-mono text-[10px]">{MOD}K</kbd>
           </button>

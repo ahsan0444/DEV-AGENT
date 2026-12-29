@@ -10,9 +10,9 @@
  *   - Busiest hours heatmap (0–23)
  */
 
+import { useLocation } from "wouter";
 import { useState } from "react";
 import { format, startOfWeek, endOfWeek, startOfMonth, endOfMonth } from "date-fns";
-import { Layout } from "@/components/layout";
 import { useGetAnalytics } from "@workspace/api-client-react/src/generated/api";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useTicketLabel } from "@/hooks/use-ticket-label";
@@ -99,6 +99,7 @@ export default function AnalyticsPage() {
   })();
 
   const labelOf = useTicketLabel();
+  const [, navigate] = useLocation();
   const topTicket = data?.byTicket?.[0];
   const avgDaily = data && data.byDay.length > 0
     ? data.totalHours / data.byDay.filter(d => (d.hours ?? 0) > 0).length || 0
@@ -112,7 +113,7 @@ export default function AnalyticsPage() {
   const heatmaxCount = data?.byHour.reduce((m, h) => Math.max(m, h.count ?? 0), 1) ?? 1;
 
   return (
-    <Layout>
+    <>
       <div className="h-full overflow-y-auto">
         <div className="max-w-4xl mx-auto px-4 sm:px-8 py-8 space-y-6">
 
@@ -141,11 +142,11 @@ export default function AnalyticsPage() {
 
               {/* Date navigation */}
               <div className="flex items-center gap-1 bg-card border border-border rounded-lg overflow-hidden min-w-0">
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-none border-r border-border" onClick={() => shiftDate(-1)}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-none border-r border-border" onClick={() => shiftDate(-1)} aria-label="Previous period">
                   <ChevronLeft className="w-3.5 h-3.5" />
                 </Button>
                 <span className="px-2 text-xs font-mono text-muted-foreground whitespace-nowrap tabular-nums truncate">{rangeLabel}</span>
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-none border-l border-border" onClick={() => shiftDate(1)}>
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0 rounded-none border-l border-border" onClick={() => shiftDate(1)} aria-label="Next period">
                   <ChevronRight className="w-3.5 h-3.5" />
                 </Button>
               </div>
@@ -204,7 +205,7 @@ export default function AnalyticsPage() {
 
           {/* Daily hours chart */}
           <div className="rounded-lg bg-card border border-border p-5">
-            <h2 className="text-sm font-semibold text-foreground mb-4">Daily Hours</h2>
+            <h2 className="text-sm font-semibold text-foreground mb-4">Daily Hours <span className="ml-1 text-[11px] font-normal text-muted-foreground">click a bar to open the day</span></h2>
             {isLoading ? (
               <Skeleton className="h-52 w-full rounded-lg" />
             ) : (
@@ -227,7 +228,7 @@ export default function AnalyticsPage() {
                     labelFormatter={d => format(new Date(d + "T12:00:00"), "EEE, dd MMM")}
                   />
                   <ReferenceLine y={targetHours} stroke="hsl(var(--primary) / 0.5)" strokeDasharray="4 4" label={{ value: `${targetHours}h`, fill: "hsl(var(--primary))", fontSize: 10 }} />
-                  <Bar dataKey="hours" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="hours" radius={[4, 4, 0, 0]} cursor="pointer" onClick={(d: { date?: string }) => d.date && navigate(`/?date=${d.date}`)}>
                     {(data?.byDay ?? []).map((d, i) => (
                       <Cell key={i} fill={(d.hours ?? 0) >= targetHours ? "hsl(var(--primary))" : "hsl(var(--warning, 38 92% 50%))"} />
                     ))}
@@ -297,7 +298,7 @@ export default function AnalyticsPage() {
                       >
                         {count || ""}
                       </div>
-                      <span className="text-[8px] text-muted-foreground/50 font-mono">
+                      <span className="text-[10px] text-muted-foreground font-mono">
                         {String(h).padStart(2, "0")}
                       </span>
                     </div>
@@ -311,6 +312,6 @@ export default function AnalyticsPage() {
 
         </div>
       </div>
-    </Layout>
+    </>
   );
 }

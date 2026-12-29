@@ -1,8 +1,8 @@
 // A sprint's Jira tickets beside SpunMeter's. The table is the preview; Sync writes it.
+import { useLocation } from "wouter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { Layout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,6 +47,7 @@ const FRESH_MS = 5 * 60_000;
 const from = (t: Ticket) => `${t.jiraStatus.name} ${t.points ?? ""}`;
 
 export default function SprintPage() {
+  const [, navigate] = useLocation();
   const sprints = useQuery({ queryKey: ["sprint/sprints"], staleTime: FRESH_MS, queryFn: () => sprintKept<{ sprints: Sprint[] }>("sprints"), placeholderData: () => stored<{ sprints: Sprint[] }>("sprints") });
   const [chosen, setChosen] = useState<number>();
   const sprint = chosen ?? (sprints.data?.sprints.find(s => s.active) ?? sprints.data?.sprints[0])?.id;
@@ -68,7 +69,9 @@ export default function SprintPage() {
   const [checkedAt, setCheckedAt] = useState<number>();
   const [round, setRound] = useState(0);
 
-  const shown = useMemo(() => (tickets.data?.tickets ?? []).filter(t => !mineOnly || t.mine), [tickets.data, mineOnly]);
+  // If Jira can't be reached, the last list stays up.
+  const list = tickets.data ?? (sprint === undefined ? undefined : stored<{ tickets: Ticket[] }>(`tickets?sprint=${sprint}`));
+  const shown = useMemo(() => (list?.tickets ?? []).filter(t => !mineOnly || t.mine), [list?.tickets.length, tickets.data, tickets.isError, mineOnly]);
 
   // Asked in small batches, so the table fills as answers arrive.
   // What has been answered belongs to one sprint, until Refresh or it grows old.
@@ -162,7 +165,7 @@ export default function SprintPage() {
   const failure = error || (sprints.error as Error | null)?.message || (tickets.error as Error | null)?.message;
 
   return (
-    <Layout>
+    <>
       <div className="h-full overflow-y-auto">
         <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-4">
           <h1 className="text-2xl font-bold tracking-tight text-foreground pl-10 lg:pl-0">Sprint</h1>
@@ -224,7 +227,13 @@ export default function SprintPage() {
             </p>
           )}
 
-          {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
+          {failure && (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+              <span>{failure}{tickets.isError && shown.length ? " Showing the last copy." : ""}</span>
+              <Button size="sm" variant="outline" onClick={() => { setError(""); setRound(n => n + 1); sprints.refetch(); tickets.refetch(); }}>Retry</Button>
+              <a href="#/settings" className="text-xs underline" onClick={e => { e.preventDefault(); navigate("/settings"); }}>Settings</a>
+            </div>
+          )}
 
           {!failure && (sprints.isLoading || tickets.isLoading) ? (
             <div role="status" className="space-y-1">
@@ -288,6 +297,6 @@ export default function SprintPage() {
           )}
         </div>
       </div>
-    </Layout>
+    </>
   );
 }

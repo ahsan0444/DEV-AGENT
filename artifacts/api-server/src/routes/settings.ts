@@ -64,7 +64,7 @@ function pruneSprintIds(ids: string[]): string[] {
 }
 
 const DEFAULT_GREETING = "AOA Sir,";
-const DEFAULT_SIGNATURE = "Regards,\nAhsan Zaheer (Senior Software Engineer)\nJin Technologies Private Limited\nhttp://www.jintech.com";
+const DEFAULT_SIGNATURE = "";
 
 // Workday window — was previously hardcoded as 09:00-17:00 / 8h in three separate
 // files (daily-log status label, analytics target line, basecamp-sync time estimates).

@@ -9,6 +9,8 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
+import { Layout } from "@/components/layout";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAutoQa } from "@/hooks/use-auto-qa";
 
 // Lazy-loaded so each route's dependencies (recharts, dnd-kit, framer-motion,
@@ -39,7 +41,8 @@ const queryClient = new QueryClient({
 function Router() {
   useAutoQa();
   return (
-    <Suspense fallback={null}>
+    <Layout>
+    <Suspense fallback={<div className="p-8 space-y-4" role="status" aria-label="Loading"><Skeleton className="h-8 w-48" /><Skeleton className="h-64 w-full max-w-3xl" /></div>}>
       <Switch>
         <Route path="/" component={DailyLog} />
         <Route path="/sprint" component={SprintPage} />
@@ -49,6 +52,7 @@ function Router() {
         <Route component={NotFound} />
       </Switch>
     </Suspense>
+    </Layout>
   );
 }
 

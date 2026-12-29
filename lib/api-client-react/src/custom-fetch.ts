@@ -160,6 +160,10 @@ function buildErrorMessage(response: Response, data: unknown): string {
     getStringField(data, "error_description") ??
     getStringField(data, "error");
 
+  // The app's own API puts a sentence for the person in `error`.
+  const said = getStringField(data, "error");
+  if (said) return truncate(said);
+
   if (title && detail) return `${prefix}: ${title} — ${detail}`;
   if (detail) return `${prefix}: ${detail}`;
   if (message) return `${prefix}: ${message}`;

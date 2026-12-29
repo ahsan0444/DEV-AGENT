@@ -19,11 +19,13 @@
  */
 
 import { useTicketLabel } from "@/hooks/use-ticket-label";
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { Link } from "wouter";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Link, useLocation, useSearch } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { useJiraUrl } from "@/hooks/use-jira-url";
 import { format, addDays, subDays, parseISO, isToday as dateFnsIsToday } from "date-fns";
 import { useDebounceValue } from "usehooks-ts";
-import { Layout, isTypingTarget } from "@/components/layout";
+import { isTypingTarget } from "@/components/layout";
 import { EntryModal } from "@/components/entry-modal";
 import { SubmitDayModal } from "@/components/submit-day-modal";
 import { useEntriesHooks } from "@/hooks/use-entries";
@@ -45,7 +47,7 @@ import { BulkImportModal } from "@/components/bulk-import-modal";
 import { DraftDayModal } from "@/components/draft-day-modal";
 import { DayRibbon, MonthStrip } from "@/components/day-glance";
 import { TICKET_COLORS } from "@/lib/ticket-colors";
-import { ticketColors, unloggedSlots, type Slot } from "@/lib/day-view";
+import { ticketColors, unloggedSlots, type Slot, formatMinutes, toMinutes } from "@/lib/day-view";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -54,7 +56,7 @@ import { useSpunmeter } from "@/hooks/use-spunmeter";
 import { BasecampSyncModal } from "@/components/basecamp-sync-modal";
 import {
   ChevronLeft, ChevronRight, Plus, Calendar, Clock, Edit2, Trash,
-  Send, Search, GripVertical, ChevronsRight, GitCommit,
+  Send, Search, ChevronsRight, GitCommit,
   Copy, Check, FastForward, PanelRightClose, PanelRightOpen,
   Activity, Mic2, Loader2, FileText, RefreshCw, CalendarRange, ArrowRightLeft, MoreHorizontal,
   Circle, PlusCircle
@@ -67,15 +69,6 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import type { TimeEntry, JiraTicketDetail, CreateTimeEntryInput, UpdateTimeEntryInput } from "@workspace/api-client-react/src/generated/api.schemas";
 
 // Drag-and-drop imports from @dnd-kit
-import {
-  DndContext, closestCenter, KeyboardSensor, PointerSensor,
-  useSensor, useSensors, DragEndEvent
-} from "@dnd-kit/core";
-import {
-  arrayMove, SortableContext, sortableKeyboardCoordinates,
-  verticalListSortingStrategy, useSortable
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
 
 // ─────────────────────────────────────────────────────────
 // MoveTicketMenu — moves the entry's Jira ticket to a new status without
@@ -132,7 +125,7 @@ function MoveTicketMenu({ ticketId }: { ticketId: string }) {
                       setOpen(false);
                     },
                     onError: (err: any) => {
-                      toast({ title: "Move failed", description: err?.response?.data?.error || err?.message, variant: "destructive" });
+                      toast({ title: "Move failed", description: err?.data?.error || err?.message, variant: "destructive" });
                     },
                   }
                 );
@@ -163,11 +156,11 @@ function ticketColorIndex(ticketId: string): number {
 const ticketIconColor = (ticketId: string) => TICKET_COLORS[ticketColorIndex(ticketId)].icon;
 
 // ─────────────────────────────────────────────────────────
-// SortableEntryCard — a single draggable time log card, laid out on a
+// EntryCard — a single time log card, laid out on a
 // vertical timeline (time column + dot + card) to match the Stitch mock.
 // ─────────────────────────────────────────────────────────
 
-interface SortableEntryCardProps {
+interface EntryCardProps {
   entry: TimeEntry;
   onEdit: (e: TimeEntry) => void;
   onDelete: (id: number) => void;
@@ -178,52 +171,36 @@ interface SortableEntryCardProps {
   color: number;
 }
 
-function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: SortableEntryCardProps) {
+function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: EntryCardProps) {
   const label = useTicketLabel();
   const spunmeter = useSpunmeter().data?.configured;
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: entry.id.toString(),
-  });
+  const jira = useJiraUrl();
 
   return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`group flex gap-3 relative z-10 animate-in fade-in slide-in-from-top-1 duration-300 ${isDragging ? "opacity-80 z-50" : ""}`}
-    >
+    <div className="group flex gap-3 relative z-10 animate-in fade-in slide-in-from-top-1 duration-300">
       {/* Time column */}
       <div className="w-14 sm:w-16 shrink-0 flex flex-col items-end pt-3 font-mono text-[11px] text-muted-foreground">
         <span>{entry.startTime}</span>
-        <span className="opacity-50">{entry.endTime}</span>
+        <span>{entry.endTime}</span>
       </div>
 
-      {/* Timeline dot — becomes a drag handle on hover */}
-      <div
-        {...attributes}
-        {...listeners}
-        className="flex flex-col items-center mt-3 shrink-0 cursor-grab active:cursor-grabbing"
-        title="Drag to reorder"
-      >
-        <div
-          className={`w-3 h-3 rounded-full bg-background border-2 flex items-center justify-center transition-colors ${
-            isDragging ? "border-primary" : "border-border group-hover:border-foreground/40"
-          }`}
-        >
-          <GripVertical className="w-3 h-3 -ml-[3px] text-muted-foreground/0 group-hover:text-muted-foreground/70 transition-colors" />
-        </div>
+      {/* Timeline dot */}
+      <div className="flex flex-col items-center mt-3 shrink-0">
+        <div className="w-3 h-3 rounded-full bg-background border-2 border-border group-hover:border-primary transition-colors" />
       </div>
 
-      {/* Card */}
+      {/* Card: a click anywhere but a control edits it */}
       <div
-        className={`flex-1 min-w-0 bg-card border rounded-xl p-4 transition-all duration-200 ${
-          isDragging ? "shadow-xl border-primary/60 scale-[1.01]" : "border-border hover:border-foreground/25 transition-colors"
-        }`}
+        onClick={e => { if (!(e.target as HTMLElement).closest("button, a, [role=menu], [role=menuitem]") && !window.getSelection()?.toString()) onEdit(entry); }}
+        className="flex-1 min-w-0 bg-card border border-border rounded-xl p-4 cursor-pointer transition-colors hover:border-primary/40"
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 min-w-0 flex-wrap">
             <span className="flex items-center gap-2 font-mono text-xs font-semibold text-foreground shrink-0">
               <span aria-hidden className={`w-2.5 h-2.5 rounded-sm ${TICKET_COLORS[color].fill}`} />
-              {entry.ticketId}
+              {jira ? (
+                <a href={`${jira}/browse/${entry.ticketId}`} target="_blank" rel="noreferrer" className="hover:text-primary hover:underline">{entry.ticketId}</a>
+              ) : entry.ticketId}
             </span>
             {label(entry.ticketId) && <span className="rounded border border-border px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground shrink-0">{label(entry.ticketId)}</span>}
           </div>
@@ -232,7 +209,7 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
               on touch/mobile where they'd otherwise sit invisible but still take up
               row width and push the duration pill off-screen) */}
           <div className="shrink-0 flex items-center gap-1">
-            <div className="hidden sm:flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+            <div className="flex items-center gap-1 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
               {isLast && (
                 <TooltipProvider delayDuration={200}>
                   <Tooltip>
@@ -310,10 +287,20 @@ function GapRow({ startTime, endTime, minutes, onLog }: { startTime: string; end
 // Main DailyLog page
 // ─────────────────────────────────────────────────────────
 
+/** The day last looked at, when it wasn't today. */
+let lastDay: Date | undefined;
+function dayAsked(search: string): Date | undefined {
+  const value = new URLSearchParams(search).get("date");
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? parseISO(value) : undefined;
+}
+
 export default function DailyLog() {
   const { toast } = useToast();
-  const [currentDate, setCurrentDate] = useState<Date>(new Date());
+  const [currentDate, setCurrentDate] = useState<Date>(() => dayAsked(window.location.search) ?? lastDay ?? new Date());
+  useEffect(() => { lastDay = dateFnsIsToday(currentDate) ? undefined : currentDate; }, [currentDate]);
   const dateStr = format(currentDate, "yyyy-MM-dd");
+
+  const nextSpan = useRef<{ startTime: string; endTime?: string }>({ startTime: "09:00" });
 
   // Modal & form state
   const [isEntryModalOpen, setEntryModalOpen] = useState(false);
@@ -336,14 +323,13 @@ export default function DailyLog() {
   const [mobileQuickAddOpen, setMobileQuickAddOpen] = useState(false);
 
   // Jira search
+  const [dismissed, setDismissed] = useState("");
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [jiraSearchTerm, setJiraSearchTerm] = useState("");
   const [debouncedJiraSearch] = useDebounceValue(jiraSearchTerm, 500);
 
   // Local reorderable entries (mirrors DB but allows drag-reorder without persisting)
   const [localEntries, setLocalEntries] = useState<TimeEntry[]>([]);
-
-  // Copy-to-clipboard feedback
-  const [copied, setCopied] = useState(false);
 
   // Standup modal
   const [standupOpen, setStandupOpen] = useState(false);
@@ -406,6 +392,26 @@ export default function DailyLog() {
     }
   }, [entries]);
 
+  // Asked for from the command palette, here or from another page.
+  const asked = new URLSearchParams(useSearch()).get("do");
+  const askedDate = dayAsked(useSearch());
+  const [, navigate] = useLocation();
+  useEffect(() => {
+    if (askedDate) setCurrentDate(askedDate);
+    if (!asked && !askedDate) return;
+    if (asked) ({
+      new: () => openNewEntry(),
+      dispatch: () => setSubmitModalOpen(true),
+      draft: () => setDraftDayOpen(true),
+      import: () => setBulkImportOpen(true),
+      basecamp: () => setBcSyncOpen(true),
+      spunmeter: () => setSpSyncOpen(true),
+    } as Record<string, () => void>)[asked]?.();
+    // Used once, so leaving and coming back doesn't jump again.
+    navigate("/", { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per request
+  }, [asked, askedDate?.getTime()]);
+
   // Keyboard shortcuts (when not typing in a field) — see the "?" cheatsheet in the shell.
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -455,6 +461,22 @@ export default function DailyLog() {
   );
   const colors = useMemo(() => ticketColors(localEntries.map(e => e.ticketId), TICKET_COLORS.length), [localEntries]);
 
+  const sent = useQuery({
+    queryKey: ["/api/entries/sent", dateStr, isSubmitting],
+    queryFn: async (): Promise<{ sentAt: string | null }> => (await fetch(`/api/entries/sent?date=${dateStr}`)).json(),
+  });
+  const sentAt = sent.data?.sentAt;
+  const unlogged = slots.reduce((total, slot) => total + slot.minutes, 0);
+  const remind = dateStr === todayStr && dismissed !== dateStr && sent.data && !sentAt && localEntries.length > 0 &&
+    nowMinutes >= toMinutes(appSettings?.workdayEnd || "17:00");
+
+  // The latest unlogged stretch; failing that, on from the last entry.
+  const free = slots[slots.length - 1];
+  const lastEnd = localEntries.map(e => e.endTime).sort().at(-1);
+  nextSpan.current = free
+    ? { startTime: free.startTime, endTime: free.endTime }
+    : { startTime: lastEnd ?? workdayStart, endTime: undefined };
+
   type TimelineRow = { type: "entry"; entry: TimeEntry } | ({ type: "gap" } & Slot);
   const timelineRows: TimelineRow[] = useMemo(() => {
     const rows: TimelineRow[] = [];
@@ -465,6 +487,8 @@ export default function DailyLog() {
       }
       rows.push({ type: "entry", entry });
     }
+    // Time left after the last entry gets its own row, not only a block in the ribbon.
+    rows.push(...pending.map(slot => ({ type: "gap" as const, ...slot })));
     return rows;
   }, [localEntries, slots]);
 
@@ -486,8 +510,9 @@ export default function DailyLog() {
     setEditingEntry(null);
     setPrefilledTicket(ticket);
     setPrefilledDesc(desc);
-    setContinuedFromTime(fromTime);
-    setPrefilledEnd(toTime);
+    const span = fromTime ? { startTime: fromTime, endTime: toTime } : nextSpan.current;
+    setContinuedFromTime(span.startTime);
+    setPrefilledEnd(span.endTime);
     setSaveError(null);
     setEntryModalOpen(true);
   }, []);
@@ -571,31 +596,13 @@ export default function DailyLog() {
       `Total: ${totalHours.toFixed(2)}h`,
     ];
     navigator.clipboard.writeText(lines.join("\n")).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  };
-
-  // ── DnD sensors ─────────────────────────────────────
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (active.id !== over?.id) {
-      setLocalEntries(items => {
-        const from = items.findIndex(i => i.id.toString() === active.id);
-        const to = items.findIndex(i => i.id.toString() === over?.id);
-        return arrayMove(items, from, to);
-      });
-    }
+      toast({ title: "Log copied" });
+    }, () => toast({ title: "Couldn't copy the log", variant: "destructive" }));
   };
 
   // ── Render ───────────────────────────────────────────
   return (
-    <Layout>
+    <>
       <div className="flex h-full overflow-hidden">
 
         {/* ══ LEFT PANE: Entries ════════════════════════ */}
@@ -655,6 +662,11 @@ export default function DailyLog() {
                   <span className="hidden xl:inline">Add Entry</span>
                   <span className="sr-only xl:hidden">Add Entry</span>
                 </Button>
+                {sentAt && (
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-emerald-600/40 px-2 py-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                    <Check className="w-3 h-3" /> Sent {format(parseISO(sentAt), "HH:mm")}
+                  </span>
+                )}
                 <Button
                   onClick={() => setSubmitModalOpen(true)}
                   disabled={localEntries.length === 0 || entriesError}
@@ -686,8 +698,8 @@ export default function DailyLog() {
                       disabled={localEntries.length === 0 || entriesError}
                       onClick={copyLogAsText}
                     >
-                      {copied ? <Check className="w-3.5 h-3.5 text-green-600 dark:text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copied ? "Copied!" : "Copy log as text"}
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy log as text
                     </DropdownMenuItem>
                     <DropdownMenuItem className="text-xs cursor-pointer gap-2" onClick={() => setBulkImportOpen(true)}>
                       <FileText className="w-3.5 h-3.5 text-primary text-primary" />
@@ -708,7 +720,6 @@ export default function DailyLog() {
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       className="text-xs cursor-pointer gap-2"
-                      disabled={localEntries.length === 0}
                       onClick={() => {
                         setStandupOpen(true);
                         setStandupText("");
@@ -736,7 +747,7 @@ export default function DailyLog() {
                           {
                             onSuccess: (d) => setWeeklySummaryResult(d),
                             onError: (err: any) =>
-                              setWeeklySummaryError(err?.response?.data?.error || err?.message || "Couldn't generate this week's summary."),
+                              setWeeklySummaryError(err?.data?.error || err?.message || "Couldn't generate this week's summary."),
                           }
                         );
                       }}
@@ -795,6 +806,14 @@ export default function DailyLog() {
                 )}
               </div>
 
+              {remind && (
+                <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+                  <span className="flex-1">The workday is over and today isn't sent{unlogged ? `; ${formatMinutes(unlogged)} unlogged` : ""}.</span>
+                  <Button size="sm" className="h-7 text-xs" onClick={() => setSubmitModalOpen(true)}>Review and dispatch</Button>
+                  <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setDismissed(dateStr)}>Dismiss</button>
+                </div>
+              )}
+
               {/* Section header */}
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-base font-bold text-foreground tracking-tight">
@@ -849,13 +868,19 @@ export default function DailyLog() {
                   <Button onClick={() => openNewEntry()} size="sm" className="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/20">
                     <Plus className="w-4 h-4 mr-1.5" /> Add First Entry
                   </Button>
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setDraftDayOpen(true)}>
+                      <GitCommit className="w-3.5 h-3.5 mr-1.5" /> Draft my day
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => setBulkImportOpen(true)}>
+                      <FileText className="w-3.5 h-3.5 mr-1.5" /> Paste a log
+                    </Button>
+                  </div>
                 </div>
               )}
 
               {/* Entries with drag-and-drop */}
               {!entriesLoading && !entriesError && localEntries.length > 0 && (
-                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                  <SortableContext items={localEntries.map(e => e.id.toString())} strategy={verticalListSortingStrategy}>
                     <div className="space-y-4 relative">
                       {/* Vertical line connecting timeline dots */}
                       <div className="hidden sm:block absolute left-[82px] top-4 bottom-4 w-px bg-border/60 z-0" />
@@ -875,7 +900,7 @@ export default function DailyLog() {
                           }
                           entryIdx++;
                           return (
-                            <SortableEntryCard
+                            <EntryCard
                               key={row.entry.id}
                               entry={row.entry}
                               onEdit={openEditEntry}
@@ -888,8 +913,6 @@ export default function DailyLog() {
                         });
                       })()}
                     </div>
-                  </SortableContext>
-                </DndContext>
               )}
             </div>
           </ScrollArea>
@@ -1004,7 +1027,7 @@ export default function DailyLog() {
                                     <span className="ml-auto text-muted-foreground/50">{items.length}</span>
                                   </h4>
                                   <div className="space-y-1.5">
-                                    {items.slice(0, 8).map(ticket => (
+                                    {items.slice(0, expanded[statusName] ? undefined : 8).map(ticket => (
                                       <TicketCard
                                         key={ticket.key}
                                         ticket={ticket}
@@ -1012,6 +1035,12 @@ export default function DailyLog() {
                                       />
                                     ))}
                                   </div>
+                                  {items.length > 8 && (
+                                    <button type="button" className="mt-1.5 text-[11px] text-primary hover:underline"
+                                      onClick={() => setExpanded(x => ({ ...x, [statusName]: !x[statusName] }))}>
+                                      {expanded[statusName] ? "Show fewer" : `Show ${items.length - 8} more`}
+                                    </button>
+                                  )}
                                 </div>
                               );
                           })}
@@ -1195,7 +1224,7 @@ export default function DailyLog() {
                       {
                         onSuccess: (d) => setWeeklySummaryResult(d),
                         onError: (err: any) =>
-                          setWeeklySummaryError(err?.response?.data?.error || err?.message || "Couldn't generate this week's summary."),
+                          setWeeklySummaryError(err?.data?.error || err?.message || "Couldn't generate this week's summary."),
                       }
                     );
                   }}
@@ -1339,10 +1368,16 @@ export default function DailyLog() {
                                 <span className="ml-auto text-muted-foreground/50">{items.length}</span>
                               </h4>
                               <div className="space-y-1.5">
-                                {items.slice(0, 8).map(ticket => (
+                                {items.slice(0, expanded[statusName] ? undefined : 8).map(ticket => (
                                   <TicketCard key={ticket.key} ticket={ticket} onClick={() => { openNewEntry(ticket.key, ticket.summary); setMobileQuickAddOpen(false); }} />
                                 ))}
                               </div>
+                              {items.length > 8 && (
+                                <button type="button" className="mt-1.5 text-[11px] text-primary hover:underline"
+                                  onClick={() => setExpanded(x => ({ ...x, [statusName]: !x[statusName] }))}>
+                                  {expanded[statusName] ? "Show fewer" : `Show ${items.length - 8} more`}
+                                </button>
+                              )}
                             </div>
                           );
                         })}
@@ -1353,7 +1388,7 @@ export default function DailyLog() {
           </div>
         </SheetContent>
       </Sheet>
-    </Layout>
+    </>
   );
 }
 

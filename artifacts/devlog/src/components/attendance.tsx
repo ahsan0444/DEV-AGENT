@@ -16,6 +16,12 @@ export function Attendance() {
     const timer = setInterval(() => refetch(), 5 * 60_000);
     return () => clearInterval(timer);
   }, [refetch]);
+  // The Mac webview doesn't focus a clicked button, so blur alone never disarms it.
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
   if (!data?.configured) return null;
 
   const run = async (action: string) => {
