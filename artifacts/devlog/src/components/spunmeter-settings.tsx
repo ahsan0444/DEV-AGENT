@@ -108,7 +108,7 @@ export function SpunmeterSettings() {
         <section className="space-y-2">
           <h4 className="text-sm font-semibold">CMS board ({config.cmsProject})</h4>
           <p className="text-[11px] text-muted-foreground">
-            These tickets have no sprint. They are looked for only in these three epics, and new ones are filed as Tasks or Bugs.
+            These tickets have no sprint. They are looked for in these three epics first, and new ones are filed under Tasks or Bugs here.
           </p>
           <Picker label="FE tasks epic" value={config.cmsTasksEpic} onChange={v => set({ cmsTasksEpic: v })} options={epicOptions} auto="Automatic: FE CMS tasks" />
           <Picker label="FE bugs epic" value={config.cmsBugsEpic} onChange={v => set({ cmsBugsEpic: v })} options={epicOptions} auto="Automatic: FE CMS bugs" />
