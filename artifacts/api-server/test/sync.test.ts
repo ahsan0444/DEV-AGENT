@@ -39,3 +39,9 @@ test("work without a ticket number stays in the one table and its total", () => 
   assert.match(html, />4h</);
   assert.doesNotMatch(html, /browse\/MISC/);
 });
+
+test("the sprint item's key is not linked: in Jira it is some other ticket", () => {
+  const html = emailHtml("09:00 10:00 OMGXI-6874 – standup\n10:00 11:00 OMG-6874 – review\n11:00 12:00 OMGXI-1 – a", "https://j");
+  assert.doesNotMatch(html, /browse\/OMG(XI)?-6874/);
+  assert.match(html, /browse\/OMGXI-1"/);
+});

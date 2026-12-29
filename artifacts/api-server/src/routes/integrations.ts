@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { storyPointsField } from "../lib/jira";
-import { SPRINT_FIELDS, sprintName } from "../lib/sprint";
+import { SPRINT_FIELDS, sprintItem, sprintName } from "../lib/sprint";
 import axios from "axios";
 import { getCredential } from "../lib/credentials.js";
 
@@ -80,7 +80,8 @@ router.get("/jira/search", async (req, res) => {
       }
     }
 
-    res.json(Array.from(ticketMap.values()).slice(0, 20));
+    // Jira's ticket under a sprint item's key is unrelated, so the item's name is shown.
+    res.json(Array.from(ticketMap.values()).slice(0, 20).map(t => ({ ...t, summary: sprintItem(t.key)?.name ?? t.summary })));
   } catch (err: unknown) {
     req.log.error(err);
     const msg = err instanceof Error ? err.message : "Jira search failed";
@@ -155,6 +156,8 @@ router.get("/jira/my-tickets", async (req, res) => {
 // Returns available status transitions for a Jira issue.
 router.get("/jira/issue/:key/transitions", async (req, res) => {
   const { key } = req.params;
+  // Never read or move the unrelated Jira ticket behind a sprint item.
+  if (sprintItem(key)) return res.json({ transitions: [] });
   const [baseUrl, email, token] = await Promise.all([
     getCredential("jira.baseUrl", "JIRA_BASE_URL"),
     getCredential("jira.userEmail", "JIRA_USER_EMAIL"),
@@ -188,6 +191,7 @@ router.post("/jira/issue/:key/transition", async (req, res) => {
   const { key } = req.params;
   const { transitionId } = req.body;
   if (!transitionId) return res.status(400).json({ error: "transitionId required" });
+  if (sprintItem(key)) return res.status(400).json({ error: `${key} is a sprint item, not a Jira ticket to move` });
 
   const [baseUrl, email, token] = await Promise.all([
     getCredential("jira.baseUrl", "JIRA_BASE_URL"),

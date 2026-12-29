@@ -1,6 +1,8 @@
 // Turns the plain-text log email (which the sender may have edited) into HTML.
 // Log lines become a table; everything else stays as written.
 
+import { sprintItem } from "./sprint.ts";
+
 const LOG_LINE = /^(\d{1,2}:\d{2}) (\d{1,2}:\d{2}) ([A-Z][A-Z0-9_]*(?:-\d+)?) [–-] (.*)$/i;
 
 const escape = (s: string) =>
@@ -22,7 +24,8 @@ function table(rows: RegExpExecArray[], jiraBase: string): string {
   const body = rows.map(([, start, end, ticket, text]) => {
     const spent = Math.max(0, minutes(end) - minutes(start));
     total += spent;
-    const name = jiraBase && /-\d+$/.test(ticket)
+    // A sprint item's key names an unrelated ticket in Jira.
+    const name = jiraBase && /-\d+$/.test(ticket) && !sprintItem(ticket)
       ? `<a href="${escape(`${jiraBase}/browse/${ticket}`)}" style="color:#1d4ed8;text-decoration:none">${escape(ticket)}</a>`
       : escape(ticket);
     return `<tr><td style="${CELL};white-space:nowrap;color:#6b7280">${start} – ${end}</td>` +

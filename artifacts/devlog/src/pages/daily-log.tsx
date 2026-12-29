@@ -18,7 +18,7 @@
  *   - Copy icon → copies the day's log as plain text to clipboard
  */
 
-import { useTicketLabel } from "@/hooks/use-ticket-label";
+import { useIsSprintItem, useTicketLabel } from "@/hooks/use-ticket-label";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { useQuery } from "@tanstack/react-query";
@@ -174,7 +174,9 @@ interface EntryCardProps {
 function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: EntryCardProps) {
   const label = useTicketLabel();
   const spunmeter = useSpunmeter().data?.configured;
-  const jira = useJiraUrl();
+  const jiraUrl = useJiraUrl();
+  const general = useIsSprintItem()(entry.ticketId);
+  const jira = general ? undefined : jiraUrl;
 
   return (
     <div className="group flex gap-3 relative z-10 animate-in fade-in slide-in-from-top-1 duration-300">
@@ -226,7 +228,7 @@ function EntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: Entry
                   </Tooltip>
                 </TooltipProvider>
               )}
-              <MoveTicketMenu ticketId={entry.ticketId} />
+              {!general && <MoveTicketMenu ticketId={entry.ticketId} />}
               <Button variant="ghost" size="icon" aria-label="Edit entry" onClick={() => onEdit(entry)} className="h-7 w-7 text-muted-foreground hover:text-foreground hover:bg-accent/40">
                 <Edit2 className="w-3.5 h-3.5" />
               </Button>
