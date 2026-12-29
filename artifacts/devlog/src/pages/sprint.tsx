@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { seen, sprintApi, sprintKept, stored, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
+import { seen, sprintApi, sprintKept, stored, type Config, type QaMade, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
 
 const chunks = <T,>(list: T[], size: number) =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -23,6 +23,8 @@ function plan(row: Row | undefined) {
     row.action === "create" ? "Create" : "",
     row.setStatus ? `status to ${row.setStatus}` : "",
     row.setPoints !== undefined ? `points to ${row.setPoints}` : "",
+    row.setEstimate !== undefined ? `estimate to ${row.setEstimate}h` : "",
+    row.setAssignee ? `assignee to ${row.setAssignee}` : "",
   ].filter(Boolean).join(", ");
   return parts.charAt(0).toUpperCase() + parts.slice(1) + (row.why ? `; ${row.why}` : "");
 }
@@ -119,13 +121,16 @@ export default function SprintPage() {
     (filter === "all" || rows[t.key]?.action === filter) && `${t.key} ${t.title}`.toLowerCase().includes(words));
 
   // The button counts and writes only what is in the table right now.
-  const creates = visible.filter(t => rows[t.key]?.action === "create").length;
-  const updates = visible.filter(t => rows[t.key]?.action === "update").length;
+  // Without the admin setting, only your own tickets are written.
+  const syncAll = useQuery({ queryKey: ["sprint/config"], queryFn: () => sprintApi<{ config: Config; created: QaMade[] }>("config") }).data?.config.syncAll === true;
+  const writable = visible.filter(t => syncAll || t.mine);
+  const creates = writable.filter(t => rows[t.key]?.action === "create").length;
+  const updates = writable.filter(t => rows[t.key]?.action === "update").length;
 
   const sync = async () => {
     setSyncing(true);
     setError("");
-    const keys = visible.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? "")).map(t => t.key);
+    const keys = writable.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? "")).map(t => t.key);
     try {
       stop.current = false;
       setProgress({ done: 0, total: keys.length });
@@ -188,7 +193,7 @@ export default function SprintPage() {
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
                 {(syncing || checking) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
-                {syncing ? `Syncing ${progress?.done ?? 0} of ${progress?.total ?? 0}` : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : visible.length ? "All in step" : "Nothing to sync"}
+                {syncing ? `Syncing ${progress?.done ?? 0} of ${progress?.total ?? 0}` : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : writable.length ? "All in step" : "Nothing to sync"}
               </Button>
             </div>
           </div>
@@ -287,7 +292,7 @@ export default function SprintPage() {
                         {t.points ?? "–"}
                       </TableCell>
                       <TableCell className={`text-xs ${row?.action === "cannot" ? "text-destructive" : row?.action === "none" ? "text-muted-foreground" : ""}`}>
-                        {!row && !error ? <><Skeleton className="h-3 w-32" /><span className="sr-only">Checking</span></> : plan(row)}
+                        {!row && !error ? <><Skeleton className="h-3 w-32" /><span className="sr-only">Checking</span></> : !syncAll && !t.mine && (row?.action === "create" || row?.action === "update") ? <span className="text-muted-foreground">Not yours</span> : plan(row)}
                       </TableCell>
                     </TableRow>
                   );

@@ -143,6 +143,19 @@ A "SpunMeter" section:
 - Automatic QA tickets: on or off.
 - I log QA time: on or off.
 
+## Fields Jira owns
+
+Story points, estimate (Jira's original estimate) and assignee are copied by
+Sync and by every log push, on the ticket the time went to (never QA's copy).
+Nothing is cleared. The assignee stops following from `Dev testing` onward, and
+is set only when the Jira name matches one SpunMeter member.
+
+## Who Sync acts on
+
+The `syncAll` setting is off by default: Sync and QA creation then act only on
+your own tickets, and a log push updates fields only on those. It is a local
+setting, not a permission.
+
 ## CMS board
 
 Jira `OMGCMS` has no sprints. Its tickets are looked for in the `FE CMS tasks`,

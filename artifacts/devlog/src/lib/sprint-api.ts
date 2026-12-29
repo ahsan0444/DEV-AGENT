@@ -3,7 +3,7 @@ export type Config = {
   statusMap: Record<string, { to?: string; qa?: boolean }>;
   tasksEpic: string; bugsEpic: string; qaEpic: string; searchEpics: string[]; qaOwner: string;
   cmsProject: string; cmsTasksEpic: string; cmsBugsEpic: string; cmsAlpacaEpic: string;
-  autoQa: boolean; logQa: boolean;
+  autoQa: boolean; logQa: boolean; syncAll: boolean;
 };
 export type QaMade = { key: string; issue?: string; at: string };
 export type Sprint = { id: number; name: string; active: boolean };
@@ -12,7 +12,7 @@ export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
   /** The Jira values it was worked out from. */
   from?: string;
-  issue?: string; url?: string; status?: string; points?: number; setStatus?: string; setPoints?: number; why?: string;
+  issue?: string; url?: string; status?: string; points?: number; setStatus?: string; setPoints?: number; setEstimate?: number; setAssignee?: string; why?: string;
 };
 export type Options = {
   spunStatuses: { name: string; category: string }[];

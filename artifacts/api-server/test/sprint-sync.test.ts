@@ -4,7 +4,7 @@ import { apply, ensureQa, inspect, inspectAll, withoutQa, type Ctx, type Ticket 
 import { parseStatuses } from "../src/lib/status.ts";
 
 const url = (key: string) => `https://x/browse/${key} - t`;
-type Fake = { key: string; title: string; parent: string; status: string; assignee?: string; storyPoints?: number; type?: string };
+type Fake = { key: string; title: string; parent: string; status: string; assignee?: string; storyPoints?: number; estimate?: string; type?: string };
 
 /** A small SpunMeter: enough of search, read, create and change. */
 function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
@@ -47,7 +47,11 @@ function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
       return { key };
     }
     if (tool === "transition_issue") found!.status = args.status;
-    if (tool === "update_issue") found!.storyPoints = args.storyPoints;
+    if (tool === "update_issue") {
+      if (args.storyPoints !== undefined) found!.storyPoints = args.storyPoints;
+      if (args.estimateHours !== undefined) found!.estimate = `${args.estimateHours}h`;
+      if (args.assignee) found!.assignee = args.assignee;
+    }
     return {};
   }) as any;
   return { call, writes, reads };
@@ -154,4 +158,25 @@ test("when SpunMeter stays busy the preview stops instead of waiting for every t
   }) as any;
   await assert.rejects(inspectAll(call, { ...ctx, scope: ["OA-1"] }, [ticket(), ticket({ key: "AA-2" }), ticket({ key: "AA-3" })]), /busy/);
   assert.ok(asked <= 3);
+});
+
+test("estimate and assignee go with the points, in one change, also from a bulk preview", async () => {
+  const { call, writes } = spunmeter([{ key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "In Progress", storyPoints: 3 }]);
+  const own = { ...ctx, scope: ["OA-1"], members: ["Sam Lee"] };
+  const t = ticket({ jiraStatus: { name: "In Progress", category: "in_progress" }, estimate: 24, assignee: "Sam Lee" });
+  const [row] = await inspectAll(call, own, [t]);
+  assert.deepEqual([row.setEstimate, row.setAssignee, row.setPoints], [24, "Sam Lee", undefined]);
+  await apply(call, own, t);
+  assert.deepEqual(writes, ['update_issue {"key":"OA-10","estimateHours":24,"assignee":"Sam Lee"}']);
+  assert.equal((await inspect(call, own, t)).action, "none");
+});
+
+test("another ticket's issue that mentions this one is never written", async () => {
+  const other = { key: "OA-20", title: "https://x/browse/AA-2 - regression from AA-1", parent: "OA-1", status: "In Progress", assignee: "Me" };
+  const t = ticket({ estimate: 40, assignee: "Sam Lee", jiraStatus: { name: "In Progress", category: "in_progress" } });
+  const alone = spunmeter([other]);
+  assert.equal((await apply(alone.call, { ...ctx, members: ["Sam Lee"] }, t)).action, "none");
+  assert.equal(alone.writes.length, 0);
+  const both = spunmeter([other, { key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "In Progress", assignee: "Sam" }]);
+  assert.equal((await inspect(both.call, ctx, t)).issue, "OA-10");
 });

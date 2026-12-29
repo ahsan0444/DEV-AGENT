@@ -116,6 +116,11 @@ export type Lookup = {
 };
 
 const JIRA_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
+/** Whether a title is this ticket's own: "AA-2 - regression from AA-1" is AA-2's. No number at all counts. */
+export const ownTitle = (title: string, ticket: string) => {
+  const first = title.toUpperCase().match(JIRA_KEY)?.[0];
+  return !first || asJiraKey(first) === asJiraKey(ticket.toUpperCase());
+};
 const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIRA_KEY) ?? ([] as string[])).includes(ticket.toUpperCase());
 
 /** `issue` reads "OA-12 https://…/browse/OMGXI-7363 - Title": the Jira key is what we log by. */
@@ -142,7 +147,7 @@ export function pickIssue(ticket: string, issues: Issue[], me: string, recent: s
   const used = recent.find(k => matching.some(i => i.key === k));
   if (used) return used;
   return matching.sort((a, b) =>
-    Number(b.assignee === me) - Number(a.assignee === me) || (b.updated ?? "").localeCompare(a.updated ?? ""))[0]?.key;
+    Number(ownTitle(b.title, ticket)) - Number(ownTitle(a.title, ticket)) || Number(b.assignee === me) - Number(a.assignee === me) || (b.updated ?? "").localeCompare(a.updated ?? ""))[0]?.key;
 }
 
 /** Closed work of an earlier sprint than the ticket is in now: it takes no more time. */

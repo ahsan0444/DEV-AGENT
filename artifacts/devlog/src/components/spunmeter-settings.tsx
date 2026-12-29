@@ -182,6 +182,15 @@ export function SpunmeterSettings() {
           )}
         </section>
 
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">Admin</h4>
+          <div className="flex items-center gap-2">
+            <Switch id="sync-all" checked={config.syncAll} onCheckedChange={v => set({ syncAll: v })} />
+            <Label htmlFor="sync-all" className="text-xs">Let Sync and QA tickets act on everyone's tickets</Label>
+          </div>
+          <p className="text-[11px] text-muted-foreground">Off, only tickets assigned to you are synced, get QA tickets, or have their fields updated. You can still log time on any ticket. This is a setting on this computer, not a permission.</p>
+        </section>
+
         <details className="space-y-2">
           <summary className="cursor-pointer text-xs text-muted-foreground rounded focus-visible:outline-2 focus-visible:outline-ring">
             Advanced: status overrides

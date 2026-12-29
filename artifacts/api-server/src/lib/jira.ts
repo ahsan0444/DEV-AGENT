@@ -68,18 +68,18 @@ async function jiraTickets(where: string) {
   const { base, options } = await jiraApi();
   const pointsField = await storyPointsField(base, options);
   const [issues, mine] = await Promise.all([
-    search(`${where} ORDER BY key`, ["summary", "issuetype", "status", SPRINT_FIELDS, pointsField].filter(Boolean).join(",")),
+    search(`${where} ORDER BY key`, ["summary", "issuetype", "status", "assignee", "timeoriginalestimate", SPRINT_FIELDS, pointsField].filter(Boolean).join(",")),
     search(`${where} AND assignee WAS currentUser()`, "key"),
   ]);
   const my = new Set(mine.map(i => i.key));
   return issues.map(i => {
-    const points = pointsField ? i.fields?.[pointsField] : undefined;
+    const { status, ...owned } = ownedFields(i.fields, pointsField);
     const type: string = i.fields?.issuetype?.name ?? "";
     return {
       key: i.key as string,
       title: `${base}/browse/${i.key} - ${i.fields?.summary ?? ""}`,
-      jiraStatus: { name: String(i.fields?.status?.name ?? ""), category: category(i.fields?.status) },
-      points: typeof points === "number" ? points : undefined,
+      jiraStatus: status,
+      ...owned,
       sprint: sprintName(i.fields ?? {}),
       isBug: /bug/i.test(type),
       isEpic: /^epic$/i.test(type),
@@ -98,6 +98,18 @@ export async function jiraSprints() {
     .map(s => ({ id: s.id!, name: s.name, active: s.state === "active" }));
 }
 
+/** What Jira decides on a ticket. Estimates come in seconds. */
+function ownedFields(fields: any, pointsField?: string) {
+  const points = pointsField ? fields?.[pointsField] : undefined;
+  const seconds = fields?.timeoriginalestimate;
+  return {
+    status: { name: String(fields?.status?.name ?? ""), category: category(fields?.status) },
+    points: typeof points === "number" ? points : undefined,
+    estimate: typeof seconds === "number" && seconds > 0 ? seconds / 3600 : undefined,
+    assignee: fields?.assignee?.displayName as string | undefined,
+  };
+}
+
 export async function jiraTicket(key: string) {
   if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(key)) throw new Error("not a Jira ticket number");
   const [rawBaseUrl, email, token] = await Promise.all([
@@ -108,8 +120,9 @@ export async function jiraTicket(key: string) {
   const base = rawBaseUrl?.replace(/\/$/, "");
   if (!base || !email || !token) throw new Error("Jira is not configured");
   const options = { auth: { username: email, password: token }, timeout: 30_000 };
+  const pointsField = await storyPointsField(base, options);
   const [issue, mine] = await Promise.all([
-    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: `summary,issuetype,${SPRINT_FIELDS}` } }),
+    axios.get(`${base}/rest/api/3/issue/${key}`, { ...options, params: { fields: ["summary", "issuetype", "status", "assignee", "timeoriginalestimate", SPRINT_FIELDS, pointsField].filter(Boolean).join(",") } }),
     // Is, or ever was, assigned to me: reviewing or discussing a ticket doesn't make it mine.
     axios.get(`${base}/rest/api/3/search/jql`, { ...options, params: { jql: `key = "${key}" AND assignee WAS currentUser()`, fields: "key" } }),
   ]);
@@ -120,6 +133,7 @@ export async function jiraTicket(key: string) {
     isBug: /bug/i.test(fields.issuetype?.name ?? ""),
     sprint: sprintName(fields),
     mine: (mine.data.issues?.length ?? 0) > 0,
+    ...ownedFields(fields, pointsField),
   };
 }
 

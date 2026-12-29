@@ -1,14 +1,16 @@
 // Keeping SpunMeter in step with a Jira sprint, and QA's copies of its tickets.
 // No database imports: tested on its own against a fake SpunMeter.
-import { about, bulkLookup, createIssue, isDown, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
+import { about, bulkLookup, createIssue, isDown, ownTitle, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
+import { fieldChanges } from "./fields.ts";
 import { targetStatus, type Category, type Status, type StatusMap } from "./status.ts";
 
 export type Ticket = {
   key: string; title: string; jiraStatus: Status; points?: number;
   sprint: string; isBug: boolean; isEpic: boolean; mine: boolean;
+  estimate?: number; assignee?: string;
 };
 export type Ctx = {
-  statuses: Status[]; map: StatusMap; me: string;
+  statuses: Status[]; map: StatusMap; me: string; members?: string[];
   tasksEpic?: string; bugsEpic?: string; qaEpic?: string; qaOwner: string;
   scope?: string[];
   /** Jira projects kept outside the sprint epics, by project key. */
@@ -19,11 +21,11 @@ export type Ctx = {
   epics?: Map<string, Promise<string | undefined>>;
   known?: (issue: string, t: Ticket) => Now | undefined;
 };
-type Now = { status: string; statusCategory: Category; storyPoints?: number; canMoveTo?: string[]; url?: string };
+type Now = { status: string; statusCategory: Category; storyPoints?: number; estimate?: number | string; assignee?: string; canMoveTo?: string[]; url?: string; title?: string };
 export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
   issue?: string; url?: string; status?: string; points?: number;
-  setStatus?: string; setPoints?: number; why?: string;
+  setStatus?: string; setPoints?: number; setEstimate?: number; setAssignee?: string; why?: string;
 };
 
 /** Issues the dev ticket must never be mistaken for: QA's copies that aren't yours. */
@@ -36,16 +38,21 @@ export async function notMine(call: Call, qaEpic: string | undefined, ticket: st
 /** What differs between a Jira ticket and the SpunMeter issue that exists for it. */
 async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string): Promise<Row> {
   const now = ctx.known?.(issue, t) ?? await call<Now>("get_issue", { key: issue, comments: 0 });
+  // Another ticket's issue that only mentions this one is left as it is.
+  if (now.title && !ownTitle(now.title, t.key)) {
+    return { key: t.key, issue, url: now.url, status: now.status, action: "none", why: `${issue} is another ticket's, only mentioning this one` };
+  }
   let setStatus = targetStatus(t.jiraStatus, ctx.statuses, ctx.map, { name: now.status, category: now.statusCategory });
   let why: string | undefined;
   if (setStatus && now.canMoveTo && !now.canMoveTo.includes(setStatus)) {
     why = `can't move to ${setStatus}, only to ${now.canMoveTo.join(" or ") || "nothing"}`;
     setStatus = undefined;
   }
-  const setPoints = t.points !== undefined && t.points !== now.storyPoints ? t.points : undefined;
+  const fields = fieldChanges({ status: t.jiraStatus, points: t.points, estimate: t.estimate, assignee: t.assignee }, now, ctx.members ?? [], ctx.map);
+  const { storyPoints: setPoints, estimateHours: setEstimate, assignee: setAssignee } = fields;
   return {
-    key: t.key, issue, url: now.url, status: now.status, points: now.storyPoints, setStatus, setPoints, why,
-    action: setStatus || setPoints !== undefined ? "update" : why ? "cannot" : "none",
+    key: t.key, issue, url: now.url, status: now.status, points: now.storyPoints, setStatus, setPoints, setEstimate, setAssignee, why,
+    action: setStatus || Object.keys(fields).length ? "update" : why ? "cannot" : "none",
   };
 }
 
@@ -75,8 +82,8 @@ export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promi
     const known = (issue: string, t: Ticket): Now | undefined => {
       const hit = found.get(issue);
       const status = ctx.statuses.find(s => s.name === hit?.status);
-      return hit && status
-        ? { status: status.name, statusCategory: status.category, url: hit.url, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
+      return hit && status && t.estimate === undefined
+        ? { status: status.name, statusCategory: status.category, url: hit.url, title: hit.title, assignee: hit.assignee, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
         : undefined;
     };
     await Promise.all(group.map(async t => {
@@ -130,7 +137,7 @@ export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   const first = ctx.statuses.find(s => s.category === "todo");
   return {
     key: t.key, action: "create", parent,
-    setStatus: targetStatus(t.jiraStatus, ctx.statuses, ctx.map, first), setPoints: t.points,
+    setStatus: targetStatus(t.jiraStatus, ctx.statuses, ctx.map, first), setPoints: t.points, setEstimate: t.estimate,
   };
 }
 
@@ -148,7 +155,12 @@ export async function apply(call: Call, ctx: Ctx, t: Ticket): Promise<Row> {
     row = await changes(call, ctx, t, issue);
   }
   if (row.setStatus) await call("transition_issue", { key: row.issue, status: row.setStatus });
-  if (row.setPoints !== undefined) await call("update_issue", { key: row.issue, storyPoints: row.setPoints });
+  const fields = {
+    ...(row.setPoints !== undefined ? { storyPoints: row.setPoints } : {}),
+    ...(row.setEstimate !== undefined ? { estimateHours: row.setEstimate } : {}),
+    ...(row.setAssignee ? { assignee: row.setAssignee } : {}),
+  };
+  if (Object.keys(fields).length) await call("update_issue", { key: row.issue, ...fields });
   return created ? { ...row, action: "create" } : row;
 }
 

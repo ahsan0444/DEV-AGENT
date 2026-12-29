@@ -21,6 +21,8 @@ export const configSchema = z.object({
   qaOwner: z.string().trim().min(1).max(200).default("Hamed Farouk"),
   autoQa: z.boolean().default(false),
   logQa: z.boolean().default(false),
+  // Off: syncing and QA creation act only on your own tickets.
+  syncAll: z.boolean().default(false),
 });
 export type SpunmeterConfig = z.infer<typeof configSchema>;
 

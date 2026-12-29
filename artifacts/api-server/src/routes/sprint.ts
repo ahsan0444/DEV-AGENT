@@ -19,13 +19,13 @@ const context = (call: Call, cfg: SpunmeterConfig) =>
   memo(`context ${JSON.stringify(cfg)}`, 2 * 60_000, () => freshContext(call, cfg));
 
 async function freshContext(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
-  const [{ statuses }, me, qaEpic, scope, cms] = await Promise.all([
+  const [{ statuses, members }, me, qaEpic, scope, cms] = await Promise.all([
     project(call), whoName(call), cfg.qaEpic || findQaEpic(call), searchScope(call, cfg), cmsPlace(call, cfg),
   ]);
   const parsed = parseStatuses(statuses);
   // Guessing without them could reopen or close tickets.
   if (!parsed.length) throw new Error("Could not read SpunMeter's statuses");
-  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, scope, boards: cfg.cmsProject ? { [cfg.cmsProject]: cms } : {}, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
+  return { statuses: parsed, map: cfg.statusMap, me, members, qaEpic, qaOwner: cfg.qaOwner, scope, boards: cfg.cmsProject ? { [cfg.cmsProject]: cms } : {}, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
 }
 
 // One screen asks in batches, so the Jira list is kept for a minute.
@@ -130,11 +130,17 @@ router.post("/sync", async (req, res) => {
   const done = await turn();
   try {
     const call = await spunmeter();
-    const ctx = await context(call, await loadConfig());
+    const cfg = await loadConfig();
+    const ctx = await context(call, cfg);
     const rows: Row[] = [];
     let error: string | undefined;
     // One at a time, and each answers for itself.
     for (const t of await chosen(parsed.data.sprint, parsed.data.keys)) {
+      // Checked here too, not only hidden in the screen.
+      if (!cfg.syncAll && !t.mine) {
+        rows.push({ key: t.key, action: "cannot", why: "not assigned to you" });
+        continue;
+      }
       try {
         rows.push(await apply(call, ctx, t));
       } catch (err) {
@@ -164,7 +170,7 @@ router.post("/qa", async (req, res) => {
     if (!dryRun && !cfg.autoQa) return res.json({ created: [], errors: [] });
     const sprint = (await jiraSprints()).find(s => s.active);
     if (!sprint) throw new Error("Jira has no active sprint");
-    const due = (await ticketsOf(sprint.id, true)).filter(t => !t.isEpic && needsQa(t.jiraStatus.name, cfg.statusMap));
+    const due = (await ticketsOf(sprint.id, true)).filter(t => !t.isEpic && needsQa(t.jiraStatus.name, cfg.statusMap) && (cfg.syncAll || t.mine));
     const call = await spunmeter();
     const ctx = await context(call, cfg);
     const created: { key: string; issue?: string; at: string }[] = [];
