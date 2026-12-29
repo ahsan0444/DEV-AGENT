@@ -10,6 +10,7 @@ import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
 import { loadConfig, turn, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
 import { ensureQa, followJira, notMine } from "../lib/sprint-sync";
+import { hold } from "../lib/sending";
 import { parseStatuses } from "../lib/status";
 import {
   attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, cmsPlace, findQaEpic, qaCopies, ownTitle, bulkLookup, isDown, type Lookup, searchScope, pickIssue, PROJECT, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
@@ -80,6 +81,8 @@ async function targetIssue(call: Call, before: Row, after: Row): Promise<string 
     if (current) return current;
   }
   if (item) return managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date), item);
+  // MISC and the like have no Jira ticket to look up.
+  if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(after.ticketId)) return;
   const [cfg, me] = await Promise.all([loadConfig(), whoName(call)]);
   const qaEpic = await qaEpicOf(call, cfg);
   let issue = await issueFor(call, cfg, qaEpic, after.ticketId, me, [], await scopeOf(call, cfg));
@@ -132,6 +135,16 @@ async function compare(call: Call, from: string, to: string) {
   const local: Row[] = await db.select().from(timeEntriesTable)
     .where(and(gte(timeEntriesTable.date, from), lte(timeEntriesTable.date, to)));
   const remote = await listEntries(call, from, to);
+  const taken = new Set(local.map(l => l.spunmeterRef));
+  for (const l of local) {
+    if (l.spunmeterRef) continue;
+    const copy = remote.find(r => !taken.has(r.id) && r.date === l.date && r.ticketId === l.ticketId
+      && r.description === l.description.slice(0, 2000) && minutesOf(r.hours) === minutesOf(l.durationHours));
+    if (!copy) continue;
+    taken.add(copy.id);
+    l.spunmeterRef = copy.id;
+    await db.update(timeEntriesTable).set({ spunmeterRef: copy.id }).where(eq(timeEntriesTable.id, l.id));
+  }
   // An entry we sent is matched to its own ticket, even if the issue's title names none.
   const sentTickets = new Map(local.filter(l => isOurs(l.spunmeterRef)).map(l => [l.spunmeterRef!, l.ticketId]));
   const rows = reconcile(local.map(l => ({ ...l, basecampSynced: l.spunmeterRef === MARKED })),
@@ -220,6 +233,8 @@ router.post("/push", async (req, res) => {
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   const done = parsed.data.dryRun ? () => {} : await turn();
+  // Held before they are read, so what is sent is what the app still holds.
+  const release = parsed.data.dryRun ? () => {} : hold([...parsed.data.ids]);
   try {
     const { ids, dryRun } = parsed.data;
     const wanted: Row[] = await db.select().from(timeEntriesTable).where(inArray(timeEntriesTable.id, ids));
@@ -326,6 +341,8 @@ router.post("/push", async (req, res) => {
         pushed++;
         if (!isGeneral(e)) logged.set(e.ticketId, issue);
       } catch (err) {
+        // The issue may be gone: look it up afresh next time.
+        known.delete(`${mode} ${e.ticketId}`);
         // A refusal is about this entry only.
         if ((err as Error).name === "ToolError") {
           notes.push(`${e.date} ${e.ticketId}: ${(err as Error).message}.`);
@@ -368,6 +385,7 @@ router.post("/push", async (req, res) => {
     req.log.error(err);
     fail(res, err);
   } finally {
+    release();
     done();
   }
 });

@@ -173,7 +173,11 @@ export async function sprintCalendar(since: string) {
     }
     nextPageToken = r.data.nextPageToken;
     // Old entries need sprints that today's tickets no longer mention.
-    if (!nextPageToken || [...sprints.values()].some(s => /^s\d/i.test(s.name) && (s.startDate?.slice(0, 10) ?? "9") <= since)) break;
+    const numbered = [...sprints.values()].filter(s => /^s\d/i.test(s.name));
+    const numbers = new Set(numbered.map(s => Number(s.name.match(/\d+/)![0])));
+    // Reached back far enough, with no sprint missing in between.
+    if (!nextPageToken || (numbered.some(s => (s.startDate?.slice(0, 10) ?? "9") <= since)
+      && Math.max(...numbers) - Math.min(...numbers) + 1 === numbers.size)) break;
   }
   return [...sprints.values()];
 }

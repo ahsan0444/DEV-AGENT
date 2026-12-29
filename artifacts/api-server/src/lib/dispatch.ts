@@ -6,7 +6,7 @@ export function namesTicket(text: string, ticket: string): boolean {
   return new RegExp(`(?<![A-Z0-9])${escaped}(?!\\d)`, "i").test(text);
 }
 
-const unescapeXml = (s: string) =>
+export const unescapeXml = (s: string) =>
   s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&amp;/g, "&");
 
 /** A remote time entry that is already this local one, ignoring ids claimed by other rows. */

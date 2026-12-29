@@ -44,13 +44,14 @@ export const asJiraKey = (key: string) => sprintItem(key)?.ticket ?? key;
 export function isManagementItem(title: string, item: SprintItem = sprintItems[0]) {
   const name = item.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const key = new RegExp(`\\b([A-Z]+-\\d+)\\s*-\\s*${name}`, "i").exec(title)?.[1];
-  return !!key && sprintItem(key) === item;
+  // By ticket: every request reloads the settings and replaces the objects.
+  return !!key && sprintItem(key)?.ticket === item.ticket;
 }
 
 /** Number of the sprint ("S207 (TBC)") that had last started on `date`. */
-export function sprintAt(sprints: { name?: string; startDate?: string }[], date: string): number | undefined {
+export function sprintAt(sprints: { name?: string; startDate?: string; state?: string }[], date: string): number | undefined {
   const started = sprints
-    .filter(s => /^s\d+\b/i.test(s.name ?? "") && s.startDate && s.startDate.slice(0, 10) <= date)
+    .filter(s => /^s\d+\b/i.test(s.name ?? "") && s.state !== "future" && s.startDate && s.startDate.slice(0, 10) <= date)
     .sort((a, b) => b.startDate!.localeCompare(a.startDate!))[0];
   return started ? Number(started.name!.match(/\d+/)![0]) : undefined;
 }

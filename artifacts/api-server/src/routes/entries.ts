@@ -27,6 +27,8 @@ import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
 import { resync } from "./spunmeter";
+import { hold, isHeld } from "../lib/sending";
+import { realId } from "../lib/reconcile";
 import { minutesOf, ownTitle } from "../lib/spunmeter";
 import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
@@ -35,7 +37,7 @@ import { getCredential } from "../lib/credentials.js";
 import { asJiraKey, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
 import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
-import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
+import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket, unescapeXml } from "../lib/dispatch.js";
 import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
 import { emailHtml } from "../lib/email-html.js";
 import { rangeOf, reconcile } from "../lib/reconcile.js";
@@ -127,6 +129,8 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
     }
     const timeMatch = line.match(/^(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(.+)$/);
     if (!timeMatch) {
+      // A date written some other way: better to ask than to file what follows under the day before.
+      if (/\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(line) && !/^\d{1,2}:\d{2}/.test(line)) currentDate = null;
       unparsed.push({ line: lineNumber, text: line, reason: "Doesn't match \"HH:MM HH:MM description\"" });
       continue;
     }
@@ -145,7 +149,7 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
 
     // Priority 1 — ticket with dash (with or without spaces around it):
     //   "OMGXI-8646 – desc"  |  "OMGXI - 8646 – desc"  |  "OMGXI- 8646 – desc"
-    const m1 = rest.match(/^([A-Za-z]+\s*-\s*\d+)\s*[–—\-]\s*(.+)$/);
+    const m1 = rest.match(/^([A-Za-z]+\s*-\s*\d+)(?:\s*[–—:\-]\s*|\s+)(.+)$/);
     if (m1) {
       ticketId = normalizeTicketId(m1[1]);
       description = m1[2].trim();
@@ -159,7 +163,7 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
       } else {
         // Priority 3 — freeform label + separator (– — :):
         //   "Setup – desc"  |  "Setup: desc"  |  "Code Review – desc"
-        const m3 = rest.match(/^([A-Za-z][A-Za-z\s]{0,40}?)\s*[–—:]\s*(.+)$/);
+        const m3 = rest.match(/^([A-Za-z][A-Za-z_\s]{0,40}?)\s*[–—:]\s*(.+)$/);
         if (m3) {
           // Convert label to an uppercase underscore key ("Code Review" → "CODE_REVIEW")
           ticketId = m3[1].trim().toUpperCase().replace(/\s+/g, "_");
@@ -198,7 +202,7 @@ function parseBasecampTimeEntriesXml(xml: string, userId: string): BasecampTimeE
     const id = body.match(/<id[^>]*>(\d+)<\/id>/)?.[1];
     const date = body.match(/<date[^>]*>([\d\-]+)<\/date>/)?.[1];
     const hoursStr = body.match(/<hours[^>]*>([\d.]+)<\/hours>/)?.[1];
-    const description = body.match(/<description[^>]*>([\s\S]*?)<\/description>/)?.[1]?.trim() ?? "";
+    const description = unescapeXml(body.match(/<description[^>]*>([\s\S]*?)<\/description>/)?.[1]?.trim() ?? "");
     const personId = body.match(/<person-id[^>]*>(\d+)<\/person-id>/)?.[1];
     const todoItemId = body.match(/<todo-item-id[^>]*>(\d+)<\/todo-item-id>/)?.[1];
 
@@ -273,7 +277,8 @@ function setCachedSprintList(listId: string, data: CachedSprintList): void {
 // CRUD Routes
 // ─────────────────────────────────────────────────────────
 
-const UNCONFIRMED = "Basecamp has not confirmed this entry. Dispatch the day again (or run Basecamp Sync) first.";
+const BUSY_ENTRY = "This entry is being sent. Try again in a moment.";
+const UNCONFIRMED = "Basecamp has not confirmed this entry. Dispatch that day again first.";
 
 // GET /api/entries?date=YYYY-MM-DD
 router.get("/", async (req, res) => {
@@ -358,7 +363,10 @@ router.put("/:id", async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
 
+  let release = () => {};
   try {
+    if (isHeld(id)) return res.status(409).json({ error: BUSY_ENTRY });
+    release = hold([id]);
     const existing = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.id, id));
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
@@ -375,8 +383,8 @@ router.put("/:id", async (req, res) => {
 
     // While a dispatch is unconfirmed, a change here would stop the next one
     // recognising its own entry in Basecamp and log the hours twice.
-    const changes = (["date", "startTime", "endTime", "description"] as const)
-      .some(k => parsed.data[k] !== undefined && parsed.data[k] !== existing[0][k]);
+    const changes = (["date", "startTime", "endTime", "description", "ticketId"] as const)
+      .some(k => updates[k] !== undefined && updates[k] !== existing[0][k]);
     if (changes && await getSetting(`bcPending:${id}`)) return res.status(409).json({ error: UNCONFIRMED });
 
     // Only when the time actually moves, so an old overlapping row can still have
@@ -407,7 +415,8 @@ router.put("/:id", async (req, res) => {
     const changed = Object.entries(logged).some(([k, v]) => k in updates && (k === "durationHours"
       ? minutesOf(updates[k] as number) !== minutesOf(v as number)
       : updates[k] !== v));
-    if (changed && existing[0].basecampSynced && existing[0].basecampTimeEntryId) {
+    const stale = await getSetting(`bcStale:${id}`);
+    if ((changed || stale) && existing[0].basecampSynced && realId(existing[0].basecampTimeEntryId)) {
       try {
         const bcToken = await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
         if (bcToken) {
@@ -421,7 +430,8 @@ router.put("/:id", async (req, res) => {
         if (err?.response?.status === 404) {
           basecampCleared = true; // already gone — safe to forget
         } else {
-          basecampNote = "Saved locally, but couldn't remove the old Basecamp entry. It won't update until that is resolved (check Sync with Basecamp).";
+          await putSetting(`bcStale:${id}`, "1");
+          basecampNote = "Saved here, but the old Basecamp entry couldn't be removed. Save it again to retry.";
           req.log.warn(
             { err: err?.message, entryId: id, basecampTimeEntryId: existing[0].basecampTimeEntryId },
             "Failed to delete stale Basecamp time entry during edit — leaving entry flagged as synced to avoid a duplicate"
@@ -434,6 +444,7 @@ router.put("/:id", async (req, res) => {
     }
     if (basecampCleared) basecampNote = "Removed from Basecamp. Dispatch again to log the new values.";
     if (basecampCleared) {
+      await db.delete(settingsTable).where(eq(settingsTable.key, `bcStale:${id}`));
       updates.basecampSynced = false;
       updates.basecampTimeEntryId = null;
     }
@@ -449,6 +460,8 @@ router.put("/:id", async (req, res) => {
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Failed to update entry" });
+  } finally {
+    release();
   }
 });
 
@@ -458,7 +471,10 @@ router.delete("/:id", async (req, res) => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) return res.status(400).json({ error: "Invalid id" });
 
+  let release = () => {};
   try {
+    if (isHeld(id)) return res.status(409).json({ error: BUSY_ENTRY });
+    release = hold([id]);
     const existing = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.id, id));
     if (!existing.length) return res.status(404).json({ error: "Not found" });
 
@@ -472,7 +488,10 @@ router.delete("/:id", async (req, res) => {
     }
 
     // If synced and we have the Basecamp time entry ID, delete it from Basecamp
-    if (entry.basecampSynced && entry.basecampTimeEntryId) {
+    let leftBehind: string | undefined;
+    if (entry.basecampSynced && !realId(entry.basecampTimeEntryId)) {
+      leftBehind = "Basecamp may still hold this time; remove it there.";
+    } else if (entry.basecampSynced) {
       try {
         const token = await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
         if (token) {
@@ -492,10 +511,13 @@ router.delete("/:id", async (req, res) => {
     }
 
     await db.delete(timeEntriesTable).where(eq(timeEntriesTable.id, id));
-    res.json({ success: true, ...(spunmeter.warning && { warning: spunmeter.warning }) });
+    const warning = [spunmeter.warning, leftBehind].filter(Boolean).join(" ");
+    res.json({ success: true, ...(warning && { warning }) });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Failed to delete entry" });
+  } finally {
+    release();
   }
 });
 
@@ -760,7 +782,7 @@ router.get("/basecamp-compare", async (req, res) => {
     // Link exact copies, so editing or deleting a row also updates Basecamp. A
     // looser match is only a guess, and a wrong link could delete hand-logged time.
     for (const lr of localRows) {
-      if (lr.basecampSynced) continue;
+      if (lr.basecampSynced && realId(lr.basecampTimeEntryId)) continue;
       const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds);
       if (!copy) continue;
       lr.basecampSynced = true;
@@ -855,7 +877,7 @@ router.post("/basecamp-pull", async (req, res) => {
       let endTime = entry.endTime;
       if (!endTime) {
         const [sh, sm] = startTime.split(":").map(Number);
-        const totalMins = sh * 60 + sm + Math.round(entry.hours * 60);
+        const totalMins = Math.min(sh * 60 + sm + Math.round(entry.hours * 60), 23 * 60 + 59);
         endTime = `${String(Math.floor(totalMins / 60)).padStart(2, "0")}:${String(totalMins % 60).padStart(2, "0")}`;
       }
       const invalid = spanError({ date: entry.date, startTime, endTime }, sameDay);
@@ -1024,11 +1046,11 @@ router.post("/weekly-summary", async (req, res) => {
 
   // Calculate ISO week bounds (Mon–Sun)
   const d = new Date(parsed.data.date);
-  const dayOfWeek = d.getDay() === 0 ? 6 : d.getDay() - 1; // Mon=0
+  const dayOfWeek = (d.getUTCDay() + 6) % 7; // Mon=0
   const monday = new Date(d);
-  monday.setDate(d.getDate() - dayOfWeek);
+  monday.setUTCDate(d.getUTCDate() - dayOfWeek);
   const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
 
   const mondayStr = monday.toISOString().slice(0, 10);
   const sundayStr = sunday.toISOString().slice(0, 10);
@@ -1409,12 +1431,18 @@ router.post("/submit-day", async (req, res) => {
   const date = String(req.body?.date ?? "");
   if (dispatching.has(date)) return res.status(409).json({ error: "This day is already being dispatched" });
   dispatching.add(date);
+  let release = () => {};
   try {
+    if (!req.body?.dryRun) {
+      const day = await db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date));
+      release = hold(day.map((e: { id: number }) => e.id));
+    }
     await submitDay(req, res);
   } catch (err) {
     req.log.error(err);
     if (!res.headersSent) res.status(500).json({ error: "Dispatch failed" });
   } finally {
+    release();
     dispatching.delete(date);
   }
 });
@@ -1832,6 +1860,7 @@ async function submitDay(req: Request, res: Response) {
           }
           return null;
         } catch {
+          sprintListCache.delete(listId);
           return null;
         }
       }
@@ -1931,6 +1960,11 @@ async function submitDay(req: Request, res: Response) {
 
           const general = sprintItem(ticketNumber);
           let todo = general ? await findManagementTodo(general) : await findTodoInLatestSprint(ticketNumber);
+          // The list is cached: one made since, or by a lost reply, must not be made again.
+          if (!todo && !general && !dryRun) {
+            for (const listId of sortedListIds) sprintListCache.delete(listId);
+            todo = await findTodoInLatestSprint(ticketNumber);
+          }
           // Only my own tickets: reviewing or discussing one doesn't make it mine,
           // and the team's Sprint management item is nobody's to claim.
           const mine = !general && !todo?.assigneeId && await isMyTicket(ticketNumber);

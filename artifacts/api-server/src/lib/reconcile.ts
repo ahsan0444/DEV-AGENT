@@ -1,9 +1,12 @@
 // Basecamp is compared by hours per day and ticket, so time logged there by hand
 // (merged, split or reworded) still counts.
 
+import { asJiraKey } from "./sprint.ts";
+
 export type LocalRow = {
   id: number; date: string; startTime: string; endTime: string; ticketId: string;
   description: string; durationHours: number; basecampSynced: boolean | null;
+  basecampTimeEntryId?: string | null;
 };
 export type RemoteRow = { id: string; date: string; hours: number; description: string; ticketId?: string };
 
@@ -14,8 +17,12 @@ export type SyncRow = {
   local: LocalRow[]; basecamp: RemoteRow[];
 };
 
-/** Basecamp keeps two decimals per entry, so allow that much drift for each one. */
-const close = (a: number, b: number, parts: number) => Math.abs(a - b) <= 0.011 * Math.max(1, parts);
+/** Basecamp keeps two decimals per entry. The cap keeps a short unsent entry from passing as drift. */
+const close = (a: number, b: number, parts: number) => Math.abs(a - b) <= Math.min(0.006 * Math.max(1, parts), 0.04) + 1e-9;
+/** A Basecamp id that can be read back and deleted. Older rows hold the word "synced". */
+export const realId = (id: string | null | undefined): id is string => /^\d+$/.test(id ?? "");
+/** One spelling for a ticket, however it was typed. */
+const same = (ticket: string) => asJiraKey(ticket.trim().toUpperCase().replace(/\s*-\s*/g, "-"));
 const round = (n: number) => Math.round(n * 100) / 100;
 
 export function reconcile(local: LocalRow[], remote: RemoteRow[]): SyncRow[] {
@@ -27,22 +34,22 @@ export function reconcile(local: LocalRow[], remote: RemoteRow[]): SyncRow[] {
     return found;
   };
   for (const l of local) {
-    const r = row(l.date, l.ticketId);
+    const r = row(l.date, same(l.ticketId));
     r.local.push(l);
     r.localHours += l.durationHours;
   }
   for (const b of remote) {
-    const r = row(b.date, b.ticketId ?? "");
+    const r = row(b.date, same(b.ticketId ?? ""));
     r.basecamp.push(b);
     r.basecampHours += b.hours;
   }
   for (const r of rows.values()) {
-    const same = close(r.localHours, r.basecampHours, r.local.length + r.basecamp.length);
-    // Rows marked as logged count as done even when Basecamp words them differently.
-    const marked = r.local.length > 0 && r.local.every(l => l.basecampSynced);
+    const matches = close(r.localHours, r.basecampHours, r.local.length + r.basecamp.length);
+    // Rows marked by hand count as done however Basecamp holds them. A linked row must match.
+    const marked = r.local.length > 0 && r.local.every(l => l.basecampSynced && !realId(l.basecampTimeEntryId));
     r.status =
       r.local.length === 0 ? "remote" :
-      same || marked ? "synced" :
+      matches || marked ? "synced" :
       r.basecamp.length === 0 ? "missing" :
       r.basecampHours < r.localHours ? "partial" : "extra";
     r.localHours = round(r.localHours);

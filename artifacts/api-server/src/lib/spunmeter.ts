@@ -327,7 +327,8 @@ export async function logEntry(
     reply = await call<any>("log_time", { issue: e.issue, date: e.date, duration: `${e.minutes}m`, note });
   } catch (err) {
     // No answer doesn't mean not logged: look before calling it a failure.
-    const arrived = timedOut(err) ? await lookUp().catch(() => undefined) : undefined;
+    const lost = timedOut(err) || /answered 5\d\d|fetch failed|socket|terminated/i.test((err as Error).message);
+    const arrived = lost ? await lookUp().catch(() => undefined) : undefined;
     if (arrived) return arrived;
     throw err;
   }
