@@ -1,6 +1,6 @@
 // Keeping SpunMeter in step with a Jira sprint, and QA's copies of its tickets.
 // No database imports: tested on its own against a fake SpunMeter.
-import { about, bulkLookup, createIssue, isDown, ownTitle, findAnywhere, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place } from "./spunmeter.ts";
+import { about, bulkLookup, createIssue, isDown, ownTitle, findAnywhere, findEpic, findIssue, qaCopies, searchAll, type Call, type Lookup, type Place, PROJECT } from "./spunmeter.ts";
 import { fieldChanges } from "./fields.ts";
 import { targetStatus, type Category, type Status, type StatusMap } from "./status.ts";
 
@@ -20,6 +20,8 @@ export type Ctx = {
   /** Sprint epics already found during one preview. */
   epics?: Map<string, Promise<string | undefined>>;
   known?: (issue: string, t: Ticket) => Now | undefined;
+  /** Board tickets named by some issue anywhere; unset means ask about each. */
+  elsewhere?: Set<string>;
 };
 type Now = { status: string; statusCategory: Category; storyPoints?: number; estimate?: number | string; assignee?: string; canMoveTo?: string[]; url?: string; title?: string };
 export type Row = {
@@ -87,6 +89,14 @@ export async function prepare(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<
     groups.set(scope, [...(groups.get(scope) ?? []), t]);
   }
   const contexts = new Map<string, Ctx>();
+  const boarded = tickets.filter(t => boardOf(ctx, t.key)).map(t => t.key);
+  const elsewhere = new Set<string>();
+  for (let i = 0; i < boarded.length; i += 25) {
+    const keys = boarded.slice(i, i + 25);
+    for (const issue of await searchAll(call, `project = ${PROJECT} AND (${keys.map(k => `text ~ ${JSON.stringify(k)}`).join(" OR ")})`)) {
+      for (const k of keys) if (ownTitle(issue.title, k)) elsewhere.add(k);
+    }
+  }
   const epics = new Map<string, Promise<string | undefined>>();
   await Promise.all([...groups].map(async ([scope, group]) => {
     const lookup = await bulkLookup(call, group.map(t => t.key), scope ? scope.split(",") : []);
@@ -107,7 +117,7 @@ export async function prepare(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<
         ? { status: status.name, statusCategory: status.category, url: hit.url, title: hit.title, assignee: hit.assignee, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
         : undefined;
     };
-    for (const t of group) contexts.set(t.key, { ...ctx, lookup, known, epics });
+    for (const t of group) contexts.set(t.key, { ...ctx, lookup, known, epics, elsewhere });
   }));
   return t => contexts.get(t.key) ?? ctx;
 }
@@ -143,7 +153,7 @@ export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   const scope = scopeOf(ctx, t.key);
   const skip = await notMine(call, ctx.qaEpic, t.key, ctx.me, scope);
   const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, scope, ctx.lookup);
-  const found = issue ?? (board ? await findAnywhere(call, t.key, ctx.me, ctx.qaEpic) : undefined);
+  const found = issue ?? (board && ctx.elsewhere?.has(t.key) !== false ? await findAnywhere(call, t.key, ctx.me, ctx.qaEpic) : undefined);
   if (found) return changes(call, ctx, t, found);
   if (t.jiraStatus.category === "done") return { key: t.key, action: "none", why: "done in Jira, never tracked" };
   const chosen = t.isBug ? (board ?? ctx).bugsEpic : (board ?? ctx).tasksEpic;
@@ -169,7 +179,8 @@ export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
 
 export async function apply(call: Call, ctx: Ctx, t: Ticket): Promise<Row> {
   // Looked again right before writing, so nothing is created twice.
-  let row: Plan = await inspect(call, ctx, t);
+  // Asked afresh, not from the bulk reading, before anything is made.
+  let row: Plan = await inspect(call, { ...ctx, elsewhere: undefined }, t);
   let created = false;
   if (row.action === "create") {
     const issue = await createIssue(call, {

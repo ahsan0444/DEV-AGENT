@@ -151,7 +151,7 @@ async function compare(call: Call, from: string, to: string) {
   }
   // An entry we sent is matched to its own ticket, even if the issue's title names none.
   const sentTickets = new Map(local.filter(l => isOurs(l.spunmeterRef)).map(l => [l.spunmeterRef!, l.ticketId]));
-  const rows = reconcile(local.map(l => ({ ...l, basecampSynced: l.spunmeterRef === MARKED })),
+  const rows = reconcile(local.map(l => ({ ...l, basecampSynced: l.spunmeterRef === MARKED, basecampTimeEntryId: null })),
     remote.map(r => ({ ...r, ticketId: sentTickets.get(r.id) ?? r.ticketId })));
   const refs = new Map(local.map(l => [l.id, l.spunmeterRef]));
   return { rows, remote, sent: (l: LocalRow) => !!refs.get(l.id) };

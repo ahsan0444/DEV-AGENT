@@ -66,3 +66,9 @@ test("a bare number or a key with words after it is not a ticket", () => {
   for (const ok of ["OMGXI-1", "OA-30", "MISC", "CODE_REVIEW"]) assert.equal(usableTicket(ok), true, ok);
   for (const bad of ["11237", "", "OMGXI-11237: X", "OMGXI - 1"]) assert.equal(usableTicket(bad), false, bad);
 });
+
+test("a hand mark in SpunMeter holds for an entry already in Basecamp", () => {
+  // As the SpunMeter compare passes it: the Basecamp id is left out.
+  const marked = local("OMGXI-1", 1, { basecampSynced: true, basecampTimeEntryId: null });
+  assert.equal(reconcile([marked], [])[0].status, "synced");
+});

@@ -135,7 +135,7 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
     const timeMatch = line.match(/^(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(.+)$/);
     if (!timeMatch) {
       // A date written some other way: better to ask than to file what follows under the day before.
-      if (/\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}/.test(line) && !/^\d{1,2}:\d{2}/.test(line)) currentDate = null;
+      if (/^\D{0,20}(\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2})\D{0,5}$/.test(line)) currentDate = null;
       unparsed.push({ line: lineNumber, text: line, reason: "Doesn't match \"HH:MM HH:MM description\"" });
       continue;
     }
@@ -155,7 +155,8 @@ function parseBulkLogText(text: string): { entries: ParsedBulkEntry[]; unparsed:
 
     // Priority 1 — ticket with dash (with or without spaces around it):
     //   "OMGXI-8646 – desc"  |  "OMGXI - 8646 – desc"  |  "OMGXI- 8646 – desc"
-    const m1 = rest.match(/^([A-Za-z]+\s*-\s*\d+)(?:\s*[–—:\-]\s*|\s+)(.+)$/);
+    // Without a separator after it, only a key written tight ("OMGXI-1 text") counts.
+    const m1 = rest.match(/^([A-Za-z]+\s*-\s*\d+)\s*[–—:\-]\s*(.+)$/) ?? rest.match(/^([A-Za-z]+-\d+)\s+(.+)$/);
     if (m1) {
       ticketId = normalizeTicketId(m1[1]);
       description = m1[2].trim();
@@ -333,7 +334,7 @@ router.post("/", async (req, res) => {
   const { date, startTime, endTime, description } = parsed.data;
   const ticketId = normalizeTicketId(parsed.data.ticketId);
   const durationHours = calcDuration(startTime, endTime);
-  if (!usableTicket(ticketId)) return res.status(400).json({ error: BAD_TICKET });
+  if (!parsed.data.restore && !usableTicket(ticketId)) return res.status(400).json({ error: BAD_TICKET });
   if (!description.trim()) return res.status(400).json({ error: "Say what you worked on." });
 
   try {
@@ -2010,7 +2011,7 @@ async function submitDay(req: Request, res: Response) {
           }
           // A mistyped ticket must not become a to-do in the team's list.
           if (!todo && !general && (await getJiraTicketInfo(ticketNumber)).unknown) {
-            result.basecampErrors.push(`Jira has no ticket ${ticketNumber}: nothing was created or logged. Correct the entry.`);
+            result.basecampErrors.push(`Jira has no ticket ${ticketNumber} that you can see: nothing was created or logged. Correct the entry, or add its to-do in Basecamp first.`);
             continue;
           }
           if (dryRun) {

@@ -1,7 +1,7 @@
 // What a new SpunMeter issue needs to know about its Jira ticket.
 import axios from "axios";
 import { getCredential } from "./credentials";
-import { SPRINT_FIELDS, sprintItems, sprintName } from "./sprint";
+import { SPRINT_FIELDS, sprintAt, sprintItems, sprintName } from "./sprint";
 import type { Category } from "./status";
 
 async function jiraApi() {
@@ -177,9 +177,11 @@ export async function sprintCalendar(since: string) {
     nextPageToken = r.data.nextPageToken;
     // Old entries need sprints that today's tickets no longer mention.
     const numbered = [...sprints.values()].filter(s => /^s\d/i.test(s.name));
-    const numbers = new Set(numbered.map(s => Number(s.name.match(/\d+/)![0])));
+    const covering = sprintAt([...sprints.values()], since);
+    // One old ticket's ancient sprint is no reason to read everything in between.
+    const numbers = new Set(numbered.map(s => Number(s.name.match(/\d+/)![0])).filter(n => n >= (covering ?? 0)));
     // Reached back far enough, with no sprint missing in between.
-    if (!nextPageToken || (numbered.some(s => (s.startDate?.slice(0, 10) ?? "9") <= since)
+    if (!nextPageToken || (covering !== undefined
       && Math.max(...numbers) - Math.min(...numbers) + 1 === numbers.size)) break;
   }
   return [...sprints.values()];
