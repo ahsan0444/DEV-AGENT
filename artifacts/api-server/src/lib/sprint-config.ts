@@ -41,12 +41,15 @@ export async function loadConfig(): Promise<SpunmeterConfig> {
 }
 
 let tail = Promise.resolve();
+/** How many writers have had a turn, so one can tell whether another went in between. */
+export let writes = 0;
 /** One writer to SpunMeter at a time, in turn, so two actions never create the same ticket. */
 export async function turn(): Promise<() => void> {
   let done!: () => void;
   const before = tail;
   tail = new Promise<void>(resolve => (done = resolve));
   await before;
+  writes++;
   return done;
 }
 

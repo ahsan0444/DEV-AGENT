@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { seen, sprintApi, sprintKept, stored, type Config, type QaMade, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
+import { syncStream, seen, sprintApi, sprintKept, stored, type Config, type QaMade, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
 
 const chunks = <T,>(list: T[], size: number) =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
@@ -66,7 +66,7 @@ export default function SprintPage() {
   const [error, setError] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
-  const stop = useRef(false);
+  const stop = useRef<AbortController>(null);
   const [rechecking, setRechecking] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number>();
   const [round, setRound] = useState(0);
@@ -132,12 +132,11 @@ export default function SprintPage() {
     setError("");
     const keys = writable.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? "")).map(t => t.key);
     try {
-      stop.current = false;
+      stop.current = new AbortController();
       setProgress({ done: 0, total: keys.length });
-      for (const [n, batch] of chunks(keys, 5).entries()) {
-        if (stop.current) break;
-        const reply = await sprintApi<{ rows: Row[]; error?: string }>("sync", { sprint, keys: batch });
-        const written = Object.fromEntries(reply.rows.map(x => [x.key, {
+      let count = 0;
+      const failure = await syncStream({ sprint, keys }, stop.current.signal, x => {
+        const written: Row = {
           ...x,
           from: from(shown.find(t => t.key === x.key)!),
           // What was just written now reads as done.
@@ -145,22 +144,20 @@ export default function SprintPage() {
             action: "none" as const, status: x.setStatus ?? x.status, points: x.setPoints ?? x.points,
             why: x.why ?? (x.action === "none" ? undefined : "Synced"),
           }),
-        }]));
-        setRows(r => ({ ...r, ...written }));
+        };
+        setRows(r => ({ ...r, [x.key]: written }));
         // Failed rows are left out, so the next visit looks at them again.
         const kept = seen.get(sprint!);
         if (kept) {
-          for (const x of reply.rows) {
-            if (x.action === "cannot") delete kept.rows[x.key];
-            else kept.rows[x.key] = written[x.key];
-          }
+          if (x.action === "cannot") delete kept.rows[x.key];
+          else kept.rows[x.key] = written;
           seen.set(sprint!, kept);
         }
-        if (reply.error) { setError(reply.error); break; }
-        setProgress({ done: Math.min((n + 1) * 5, keys.length), total: keys.length });
-      }
+        setProgress({ done: ++count, total: keys.length });
+      });
+      if (failure) setError(failure);
     } catch (err) {
-      setError((err as Error).message);
+      if ((err as Error).name !== "AbortError") setError((err as Error).message);
     } finally {
       setProgress(undefined);
       setSyncing(false);
@@ -187,13 +184,13 @@ export default function SprintPage() {
               <Label htmlFor="mine">Mine only</Label>
             </div>
             <div className="ml-auto flex gap-2">
-              {syncing && <Button variant="ghost" onClick={() => { stop.current = true; }}>Stop</Button>}
+              {syncing && <Button variant="ghost" onClick={() => stop.current?.abort()}>Stop</Button>}
               <Button variant="outline" disabled={syncing || tickets.isFetching} onClick={() => { if (sprint !== undefined) seen.delete(sprint); setRound(n => n + 1); tickets.refetch(); }}>
                 Refresh
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
                 {(syncing || checking) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
-                {syncing ? `Syncing ${progress?.done ?? 0} of ${progress?.total ?? 0}` : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : writable.length ? "All in step" : "Nothing to sync"}
+                {syncing ? (progress?.done ? `Syncing ${progress.done} of ${progress.total}` : "Preparing…") : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : writable.length ? "All in step" : "Nothing to sync"}
               </Button>
             </div>
           </div>
@@ -206,7 +203,9 @@ export default function SprintPage() {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {syncing
-                  ? `Writing ${progress?.done ?? 0} of ${progress?.total ?? 0} to SpunMeter. It limits requests, so large sprints pause now and then.`
+                  ? progress?.done
+                    ? `Wrote ${progress.done} of ${progress.total} to SpunMeter. It limits requests, so large sprints pause now and then.`
+                    : "Reading SpunMeter once more before writing…"
                   : `Checked ${answeredCount} of ${shown.length} in SpunMeter. If it is busy this waits and carries on by itself.`}
               </p>
             </div>

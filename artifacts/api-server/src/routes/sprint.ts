@@ -3,8 +3,8 @@ import { Router, type Response } from "express";
 import { z } from "zod/v4";
 import { jiraOpenTickets, jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
 import { sprintItem } from "../lib/sprint";
-import { configSchema, loadConfig, readSetting, writeSetting, turn, forget, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
-import { apply, ensureQa, inspectAll, withoutQa, type Ctx, type Row, type Ticket } from "../lib/sprint-sync";
+import { configSchema, loadConfig, readSetting, writeSetting, turn, writes, forget, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
+import { apply, ensureQa, inspectAll, prepare, withoutQa, type Ctx, type Ticket } from "../lib/sprint-sync";
 import { cmsPlace, findQaEpic, isDown, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
 import { needsQa, parseStatuses } from "../lib/status";
 
@@ -124,35 +124,54 @@ router.post("/inspect", async (req, res) => {
   }
 });
 
+// Answers line by line as each ticket is written, so the screen can follow along.
 router.post("/sync", async (req, res) => {
-  const parsed = batch(10).safeParse(req.body);
+  const parsed = batch(500).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
-  const done = await turn();
+  let done = await turn();
+  let gone = false;
+  res.on("close", () => (gone = true));
+  const send = (line: object) => void res.write(`${JSON.stringify(line)}\n`);
+  // Something on the line while SpunMeter makes us wait, or the window gives up.
+  let beat: NodeJS.Timeout | undefined;
   try {
     const call = await spunmeter();
     const cfg = await loadConfig();
     const ctx = await context(call, cfg);
-    const rows: Row[] = [];
-    let error: string | undefined;
-    // One at a time, and each answers for itself.
-    for (const t of await chosen(parsed.data.sprint, parsed.data.keys)) {
-      // Checked here too, not only hidden in the screen.
-      if (!cfg.syncAll && !t.mine) {
-        rows.push({ key: t.key, action: "cannot", why: "not assigned to you" });
-        continue;
-      }
+    const tickets = await chosen(parsed.data.sprint, parsed.data.keys);
+    res.setHeader("content-type", "application/x-ndjson");
+    res.flushHeaders();
+    beat = setInterval(() => res.write("\n"), 15_000);
+    // Checked here too, not only hidden in the screen.
+    const allowed = tickets.filter(t => cfg.syncAll || t.mine);
+    for (const t of tickets) if (!allowed.includes(t)) send({ row: { key: t.key, action: "cannot", why: "not assigned to you" } });
+    const read = await prepare(call, ctx, allowed);
+    let seen = writes;
+    let stale = false;
+    for (const t of allowed) {
+      // Let a log push in between tickets. If one ran, what was read may be out of date.
+      done();
+      done = await turn();
+      stale ||= writes !== seen + 1;
+      seen = writes;
+      if (gone) break;
       try {
-        rows.push(await apply(call, ctx, t));
+        send({ row: await apply(call, stale ? ctx : read(t), t) });
       } catch (err) {
-        if (isDown(err)) { error = message(err); break; }
-        rows.push({ key: t.key, action: "cannot", why: message(err) });
+        if (isDown(err)) throw err;
+        send({ row: { key: t.key, action: "cannot", why: message(err) } });
       }
     }
-    res.json({ rows, error });
+    res.end();
   } catch (err) {
     req.log.error(err);
-    fail(res, err);
+    if (!res.headersSent) fail(res, err);
+    else {
+      send({ error: message(err) });
+      res.end();
+    }
   } finally {
+    clearInterval(beat);
     done();
   }
 });

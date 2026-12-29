@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apply, ensureQa, inspect, inspectAll, withoutQa, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
+import { apply, ensureQa, inspect, inspectAll, prepare, withoutQa, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
 import { parseStatuses } from "../src/lib/status.ts";
 
 const url = (key: string) => `https://x/browse/${key} - t`;
@@ -179,4 +179,14 @@ test("another ticket's issue that mentions this one is never written", async () 
   assert.equal(alone.writes.length, 0);
   const both = spunmeter([other, { key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "In Progress", assignee: "Sam" }]);
   assert.equal((await inspect(both.call, ctx, t)).issue, "OA-10");
+});
+
+test("writing many tickets reads once, not once per ticket", async () => {
+  const tickets = Array.from({ length: 10 }, (_, n) => ticket({ key: `BB-${n + 1}`, title: url(`BB-${n + 1}`) }));
+  const { call, writes, reads } = spunmeter([]);
+  const read = await prepare(call, { ...ctx, scope: ["OA-1"] }, tickets);
+  for (const t of tickets) await apply(call, read(t), t);
+  assert.equal(writes.filter(w => w.startsWith("create_issue")).length, 10);
+  assert.equal(writes.length, 30);
+  assert.ok(reads.length <= 8, `${reads.length} reads: ${reads.join(" | ")}`);
 });

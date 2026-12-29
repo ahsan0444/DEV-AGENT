@@ -67,3 +67,23 @@ export async function sprintApi<T>(path: string, body?: unknown, method = body =
   if (path === "config" && method === "PUT") seen.clear();
   return res.json();
 }
+
+/** Sync, answering one ticket at a time. */
+export async function syncStream(body: unknown, signal: AbortSignal, onRow: (row: Row) => void): Promise<string | undefined> {
+  const res = await fetch("/api/sprint/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+  if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error ?? `Request failed (${res.status})`);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  let error: string | undefined;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return error;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop()!;
+    for (const line of lines.filter(Boolean)) {
+      const message = JSON.parse(line) as { row?: Row; error?: string };
+      if (message.row) onRow(message.row);
+      error = message.error ?? error;
+    }
+  }
+}

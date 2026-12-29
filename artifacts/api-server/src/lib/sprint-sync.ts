@@ -36,8 +36,8 @@ export async function notMine(call: Call, qaEpic: string | undefined, ticket: st
 }
 
 /** What differs between a Jira ticket and the SpunMeter issue that exists for it. */
-async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string): Promise<Row> {
-  const now = ctx.known?.(issue, t) ?? await call<Now>("get_issue", { key: issue, comments: 0 });
+async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string, had?: Now): Promise<Row> {
+  const now = had ?? ctx.known?.(issue, t) ?? await call<Now>("get_issue", { key: issue, comments: 0 });
   // Another ticket's issue that only mentions this one is left as it is.
   if (now.title && !ownTitle(now.title, t.key)) {
     return { key: t.key, issue, url: now.url, status: now.status, action: "none", why: `${issue} is another ticket's, only mentioning this one` };
@@ -58,14 +58,17 @@ async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string): Promise<
 
 type Plan = Row & { parent?: string };
 
-/** The same answers as `inspect`, for many tickets in a handful of requests. Nothing is written. */
-export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<Row[]> {
+/**
+ * Reads many tickets in a handful of requests, and gives each the context that
+ * answers from that reading.
+ */
+export async function prepare(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<(t: Ticket) => Ctx> {
   const groups = new Map<string, Ticket[]>();
   for (const t of tickets) {
     const scope = (scopeOf(ctx, t.key) ?? []).join();
     groups.set(scope, [...(groups.get(scope) ?? []), t]);
   }
-  const rows = new Map<string, Row>();
+  const contexts = new Map<string, Ctx>();
   const epics = new Map<string, Promise<string | undefined>>();
   await Promise.all([...groups].map(async ([scope, group]) => {
     const lookup = await bulkLookup(call, group.map(t => t.key), scope ? scope.split(",") : []);
@@ -86,15 +89,18 @@ export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promi
         ? { status: status.name, statusCategory: status.category, url: hit.url, title: hit.title, assignee: hit.assignee, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
         : undefined;
     };
-    await Promise.all(group.map(async t => {
-      rows.set(t.key, await inspect(call, { ...ctx, lookup, known, epics }, t)
-        .catch(err => {
-          if (isDown(err)) throw err; // Not this ticket's fault: stop rather than wait for each.
-          return { key: t.key, action: "cannot" as const, why: (err as Error).message };
-        }));
-    }));
+    for (const t of group) contexts.set(t.key, { ...ctx, lookup, known, epics });
   }));
-  return tickets.map(t => rows.get(t.key)!);
+  return t => contexts.get(t.key) ?? ctx;
+}
+
+/** The same answers as `inspect`, for many tickets. Nothing is written. */
+export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promise<Row[]> {
+  const of = await prepare(call, ctx, tickets);
+  return Promise.all(tickets.map(t => inspect(call, of(t), t).catch(err => {
+    if (isDown(err)) throw err; // Not this ticket's fault: stop rather than wait for each.
+    return { key: t.key, action: "cannot" as const, why: (err as Error).message };
+  })));
 }
 
 /** Which of these tickets have no QA copy yet, asked in a few queries. */
@@ -152,15 +158,18 @@ export async function apply(call: Call, ctx: Ctx, t: Ticket): Promise<Row> {
         await notMine(call, ctx.qaEpic, t.key, ctx.me, scopeOf(ctx, t.key)), scopeOf(ctx, t.key) && [row.parent!, ...scopeOf(ctx, t.key)!]),
     });
     created = true;
-    row = await changes(call, ctx, t, issue);
+    // What a new issue holds is known, so it isn't read back.
+    const first = ctx.statuses.find(s => s.category === "todo");
+    row = await changes(call, ctx, t, issue, first && { status: first.name, statusCategory: "todo", assignee: t.mine ? ctx.me : undefined });
   }
-  if (row.setStatus) await call("transition_issue", { key: row.issue, status: row.setStatus });
+  // Fields first: a move the pipeline refuses must not cost them.
   const fields = {
     ...(row.setPoints !== undefined ? { storyPoints: row.setPoints } : {}),
     ...(row.setEstimate !== undefined ? { estimateHours: row.setEstimate } : {}),
     ...(row.setAssignee ? { assignee: row.setAssignee } : {}),
   };
   if (Object.keys(fields).length) await call("update_issue", { key: row.issue, ...fields });
+  if (row.setStatus) await call("transition_issue", { key: row.issue, status: row.setStatus });
   return created ? { ...row, action: "create" } : row;
 }
 
