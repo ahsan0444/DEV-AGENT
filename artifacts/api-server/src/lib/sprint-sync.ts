@@ -16,7 +16,7 @@ export type Ctx = {
   /** Filled for previews only, from bulk reads. */
   lookup?: Lookup;
   /** Sprint epics already found during one preview. */
-  epics?: Map<string, string | undefined>;
+  epics?: Map<string, Promise<string | undefined>>;
   known?: (issue: string, t: Ticket) => Now | undefined;
 };
 type Now = { status: string; statusCategory: Category; storyPoints?: number; canMoveTo?: string[]; url?: string };
@@ -59,17 +59,18 @@ export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promi
     groups.set(scope, [...(groups.get(scope) ?? []), t]);
   }
   const rows = new Map<string, Row>();
-  const epics = new Map<string, string | undefined>();
-  for (const [scope, group] of groups) {
+  const epics = new Map<string, Promise<string | undefined>>();
+  await Promise.all([...groups].map(async ([scope, group]) => {
     const lookup = await bulkLookup(call, group.map(t => t.key), scope ? scope.split(",") : []);
     const found = new Map(lookup.found.map(i => [i.key, i]));
     // Search results carry no story points, so ask which already have Jira's value.
     const right = new Set<string>();
     const points = [...new Set(group.map(t => t.points).filter((p): p is number => p !== undefined))];
     const keys = [...found.keys()];
-    for (const p of points) {
-      if (!keys.length) break;
-      for (const i of await searchAll(call, `key IN (${keys.join(", ")}) AND storyPoints = ${p}`)) right.add(`${i.key} ${p}`);
+    if (keys.length) {
+      await Promise.all(points.map(async p => {
+        for (const i of await searchAll(call, `key IN (${keys.join(", ")}) AND storyPoints = ${p}`)) right.add(`${i.key} ${p}`);
+      }));
     }
     const known = (issue: string, t: Ticket): Now | undefined => {
       const hit = found.get(issue);
@@ -78,14 +79,14 @@ export async function inspectAll(call: Call, ctx: Ctx, tickets: Ticket[]): Promi
         ? { status: status.name, statusCategory: status.category, url: hit.url, storyPoints: right.has(`${issue} ${t.points}`) ? t.points : undefined }
         : undefined;
     };
-    for (const t of group) {
+    await Promise.all(group.map(async t => {
       rows.set(t.key, await inspect(call, { ...ctx, lookup, known, epics }, t)
         .catch(err => {
           if (isDown(err)) throw err; // Not this ticket's fault: stop rather than wait for each.
           return { key: t.key, action: "cannot" as const, why: (err as Error).message };
         }));
-    }
-  }
+    }));
+  }));
   return tickets.map(t => rows.get(t.key)!);
 }
 
@@ -117,9 +118,9 @@ export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   const chosen = t.isBug ? (board ?? ctx).bugsEpic : (board ?? ctx).tasksEpic;
   // A board's ticket never falls back to a sprint epic.
   const epicKey = `${t.sprint} ${t.isBug}`;
-  const parent = board ? chosen : ctx.epics?.has(epicKey) ? ctx.epics.get(epicKey)
-    : await findEpic(call, t.sprint, t.isBug, chosen);
-  if (!board) ctx.epics?.set(epicKey, parent);
+  let epic = ctx.epics?.get(epicKey);
+  if (!board && !epic) ctx.epics?.set(epicKey, epic = findEpic(call, t.sprint, t.isBug, chosen));
+  const parent = board ? chosen : await (epic ?? findEpic(call, t.sprint, t.isBug, chosen));
   if (!parent) return { key: t.key, action: "cannot", why: `no ${t.isBug ? "Bugs" : "Tasks"} epic for ${board ? "its board" : t.sprint || "its sprint"}` };
   // The search covers recent sprints only; an older sprint's own epic is checked too.
   // (The search above covered the scope, so only an older sprint's epic is left.)

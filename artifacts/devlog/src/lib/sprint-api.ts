@@ -21,8 +21,42 @@ export type Options = {
   epics: { key: string; title: string }[];
 };
 
-/** Answers kept while the app is open, so the screen doesn't ask SpunMeter again. */
-export const seen = new Map<number, { at: number; rows: Record<string, Row> }>();
+type Kept = { at: number; rows: Record<string, Row> };
+const PREFIX = "sprint-rows ";
+
+/** The last answers, kept on disk so the screen is filled at once and rechecked behind. */
+export const seen = {
+  get(sprint: number): Kept | undefined {
+    try {
+      return JSON.parse(localStorage.getItem(PREFIX + sprint) ?? "null") ?? undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  set(sprint: number, kept: Kept) {
+    try { localStorage.setItem(PREFIX + sprint, JSON.stringify(kept)); } catch { /* full: only slower next time */ }
+  },
+  delete: (sprint: number) => localStorage.removeItem(PREFIX + sprint),
+  clear() {
+    for (const key of Object.keys(localStorage)) if (key.startsWith(PREFIX)) localStorage.removeItem(key);
+  },
+};
+
+/** An answer from last time, shown while the real one loads. */
+export function stored<T>(path: string): T | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(`sprint-get ${path}`) ?? "null") ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A GET whose answer is kept for next time. */
+export async function sprintKept<T>(path: string): Promise<T> {
+  const reply = await sprintApi<T>(path);
+  try { localStorage.setItem(`sprint-get ${path}`, JSON.stringify(reply)); } catch { /* full */ }
+  return reply;
+}
 
 export async function sprintApi<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
   const res = await fetch(`/api/sprint/${path}`, {

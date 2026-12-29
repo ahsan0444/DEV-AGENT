@@ -188,11 +188,11 @@ export async function bulkLookup(
 ): Promise<Lookup & { found: Issue[] }> {
   const one = live(call);
   const chunks = Array.from({ length: Math.ceil(tickets.length / 25) }, (_, i) => tickets.slice(i * 25, i * 25 + 25));
-  const filed: Issue[] = [];
-  for (const chunk of chunks) if (epics.length) filed.push(...await searchAll(call, inEpics(epics, anyOf(chunk))));
+  // Independent queries go together; the connection itself limits how many at once.
+  const together = async (queries: string[]) => (await Promise.all(queries.map(q => searchAll(call, q)))).flat();
+  const filed = epics.length ? await together(chunks.map(c => inEpics(epics, anyOf(c)))) : [];
   const missing = unfiled ? tickets.filter(t => !filed.some(i => mentions(i.title, t))) : [];
-  const loose: Issue[] = [];
-  for (let i = 0; i < missing.length; i += 25) loose.push(...await searchAll(call, noEpic(anyOf(missing.slice(i, i + 25)))));
+  const loose = await together(Array.from({ length: Math.ceil(missing.length / 25) }, (_, i) => noEpic(anyOf(missing.slice(i * 25, i * 25 + 25)))));
   const pick = async (pool: Issue[], ticket: string, ask: () => Promise<Issue[]>) => {
     const named = pool.filter(i => mentions(i.title, ticket));
     return named.length || pool.every(i => i.title.match(JIRA_KEY)) ? named : ask();
@@ -203,20 +203,17 @@ export async function bulkLookup(
   const finished = new Set<string>();
   const parents = new Map<string, string>();
   if (details) {
-    for (const keys of inKeys(all.map(i => i.key))) {
-      for (const i of await searchAll(call, `key IN (${keys.join(", ")}) AND statusCategory = done`)) finished.add(i.key);
-    }
-    let tied = [...new Set(tickets.flatMap(t => {
+    const tied = [...new Set(tickets.flatMap(t => {
       const named = filed.filter(i => mentions(i.title, t));
       return named.length > 1 ? named.map(i => i.key) : [];
     }))];
-    for (const epic of epics) {
-      if (!tied.length) break;
-      for (const keys of inKeys(tied)) {
+    await Promise.all([
+      together(inKeys(all.map(i => i.key)).map(keys => `key IN (${keys.join(", ")}) AND statusCategory = done`))
+        .then(done => done.forEach(i => finished.add(i.key))),
+      ...epics.flatMap(epic => inKeys(tied).map(async keys => {
         for (const i of await searchAll(call, `parent = ${epic} AND key IN (${keys.join(", ")})`)) parents.set(i.key, epic);
-      }
-      tied = tied.filter(k => !parents.has(k));
-    }
+      })),
+    ]);
   }
   return {
     done: key => (details && all.some(i => i.key === key) ? finished.has(key) : undefined),

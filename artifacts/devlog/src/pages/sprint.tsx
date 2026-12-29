@@ -1,6 +1,7 @@
 // A sprint's Jira tickets beside SpunMeter's. The table is the preview; Sync writes it.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
 import { Layout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,13 +10,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { seen, sprintApi, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
+import { seen, sprintApi, sprintKept, stored, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
 
 const chunks = <T,>(list: T[], size: number) =>
   Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
 
 function plan(row: Row | undefined) {
-  if (!row) return "Checking…";
+  if (!row) return "Not checked";
   if (row.action === "cannot") return row.why ?? "Can't sync";
   if (row.action === "none") return row.why ?? "In step";
   const parts = [
@@ -46,12 +47,13 @@ const FRESH_MS = 5 * 60_000;
 const from = (t: Ticket) => `${t.jiraStatus.name} ${t.points ?? ""}`;
 
 export default function SprintPage() {
-  const sprints = useQuery({ queryKey: ["sprint/sprints"], staleTime: FRESH_MS, queryFn: () => sprintApi<{ sprints: Sprint[] }>("sprints") });
+  const sprints = useQuery({ queryKey: ["sprint/sprints"], staleTime: FRESH_MS, queryFn: () => sprintKept<{ sprints: Sprint[] }>("sprints"), placeholderData: () => stored<{ sprints: Sprint[] }>("sprints") });
   const [chosen, setChosen] = useState<number>();
   const sprint = chosen ?? (sprints.data?.sprints.find(s => s.active) ?? sprints.data?.sprints[0])?.id;
   const tickets = useQuery({
     queryKey: ["sprint/tickets", sprint],
-    queryFn: () => sprintApi<{ tickets: Ticket[] }>(`tickets?sprint=${sprint}`),
+    queryFn: () => sprintKept<{ tickets: Ticket[] }>(`tickets?sprint=${sprint}`),
+    placeholderData: () => stored<{ tickets: Ticket[] }>(`tickets?sprint=${sprint}`),
     enabled: sprint !== undefined,
   });
   const [mineOnly, setMineOnly] = useState(true);
@@ -62,6 +64,8 @@ export default function SprintPage() {
   const [syncing, setSyncing] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const stop = useRef(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<number>();
   const [round, setRound] = useState(0);
 
   const shown = useMemo(() => (tickets.data?.tickets ?? []).filter(t => !mineOnly || t.mine), [tickets.data, mineOnly]);
@@ -74,24 +78,30 @@ export default function SprintPage() {
     if (sprint === undefined || syncing) return;
     const fresh = answered.current !== fetched;
     const kept = seen.get(sprint);
-    // An old cache is dropped, so what is asked for now counts from now.
-    if (kept && Date.now() - kept.at >= FRESH_MS) seen.delete(sprint);
-    const have = fresh ? seen.get(sprint)?.rows ?? {} : rows;
+    const have = fresh ? kept?.rows ?? {} : rows;
+    // Old answers stay on screen while they are asked for again.
+    const old = fresh && !!kept && Date.now() - kept.at >= FRESH_MS;
+    setCheckedAt(kept?.at);
     if (fresh) { answered.current = fetched; setRows(have); setError(""); }
     let stale = false;
     (async () => {
-      for (const keys of chunks(shown.filter(t => have[t.key]?.from !== from(t)).map(t => t.key), 25)) {
+      const ask = shown.filter(t => old || have[t.key]?.from !== from(t)).map(t => t.key);
+      setRechecking(ask.length > 0);
+      for (const keys of chunks(ask, 25)) {
         try {
           const reply = await sprintApi<{ rows: Row[] }>("inspect", { sprint, keys });
           const added = Object.fromEntries(reply.rows.map(x => [x.key, { ...x, from: from(shown.find(t => t.key === x.key)!) }]));
-          seen.set(sprint, { at: seen.get(sprint)?.at ?? Date.now(), rows: { ...seen.get(sprint)?.rows, ...added } });
+          const before = seen.get(sprint);
+          // The age is that of the oldest answer still kept; a full recheck starts it again.
+          seen.set(sprint, { at: old || !before ? Date.now() : before.at, rows: { ...before?.rows, ...added } });
           if (stale) return;
           setRows(r => ({ ...r, ...added }));
         } catch (err) {
-          if (!stale) setError((err as Error).message);
+          if (!stale) { setError((err as Error).message); setRechecking(false); }
           return;
         }
       }
+      if (!stale) { setRechecking(false); setCheckedAt(seen.get(sprint)?.at); }
     })();
     return () => { stale = true; };
     // `rows` is left out on purpose: each arriving batch would restart the loop.
@@ -136,6 +146,7 @@ export default function SprintPage() {
             if (x.action === "cannot") delete kept.rows[x.key];
             else kept.rows[x.key] = written[x.key];
           }
+          seen.set(sprint!, kept);
         }
         if (reply.error) { setError(reply.error); break; }
         setProgress({ done: Math.min((n + 1) * 5, keys.length), total: keys.length });
@@ -173,7 +184,8 @@ export default function SprintPage() {
                 Refresh
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
-                {syncing ? `Syncing ${progress?.done ?? 0} of ${progress?.total ?? 0}` : checking ? `Checking ${answeredCount} of ${shown.length}` : creates + updates ? `Create ${creates}, update ${updates}` : visible.length ? "All in step" : "Nothing to sync"}
+                {(syncing || checking) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
+                {syncing ? `Syncing ${progress?.done ?? 0} of ${progress?.total ?? 0}` : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : visible.length ? "All in step" : "Nothing to sync"}
               </Button>
             </div>
           </div>
@@ -185,7 +197,9 @@ export default function SprintPage() {
                   style={{ width: `${Math.max(4, 100 * (syncing ? (progress?.done ?? 0) / (progress?.total || 1) : answeredCount / (shown.length || 1)))}%` }} />
               </div>
               <p className="text-[11px] text-muted-foreground">
-                {syncing ? "Writing to SpunMeter. It limits requests, so large sprints pause now and then." : "Reading SpunMeter. If it is busy this waits and carries on by itself."}
+                {syncing
+                  ? `Writing ${progress?.done ?? 0} of ${progress?.total ?? 0} to SpunMeter. It limits requests, so large sprints pause now and then.`
+                  : `Checked ${answeredCount} of ${shown.length} in SpunMeter. If it is busy this waits and carries on by itself.`}
               </p>
             </div>
           )}
@@ -196,7 +210,7 @@ export default function SprintPage() {
                 {FILTERS.map(f => (
                   <button key={f.id} onClick={() => setFilter(f.id)} aria-pressed={filter === f.id}
                     className={`px-3 py-1 rounded-md transition-colors tabular-nums ${filter === f.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-                    {f.label} {f.id === "all" ? shown.length : count(f.id)}
+                    {f.label} {f.id === "all" ? shown.length : checking && !count(f.id) ? "…" : count(f.id)}
                   </button>
                 ))}
               </div>
@@ -204,10 +218,29 @@ export default function SprintPage() {
             </div>
           )}
 
+          {rechecking && !checking && !syncing && checkedAt && (
+            <p role="status" className="text-[11px] text-muted-foreground">
+              Showing results from {new Date(checkedAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Checking SpunMeter again…
+            </p>
+          )}
+
           {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
 
-          {sprints.isLoading || tickets.isLoading ? (
-            <Skeleton className="h-40 w-full" />
+          {!failure && (sprints.isLoading || tickets.isLoading) ? (
+            <div role="status" className="space-y-1">
+              <p className="text-xs text-muted-foreground">Loading tickets from Jira…</p>
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="flex items-center gap-6 border-b border-border py-3">
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3 w-24" />
+                    <Skeleton className="h-3" style={{ width: `${55 + ((i * 17) % 40)}%` }} />
+                  </div>
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-3 w-20" />
+                  <Skeleton className="h-3 w-32" />
+                </div>
+              ))}
+            </div>
           ) : !shown.length ? (
             !failure && <p className="text-sm text-muted-foreground">No tickets here{mineOnly ? ". Turn off Mine only to see everyone's." : "."}</p>
           ) : !visible.length ? (
@@ -234,7 +267,7 @@ export default function SprintPage() {
                       </TableCell>
                       <TableCell className="text-xs">{t.jiraStatus.name}</TableCell>
                       <TableCell className="text-xs">
-                        {row?.issue ? (
+                        {!row && !error ? <Skeleton className="h-3 w-16" /> : row?.issue ? (
                           <>
                             {row.status}
                             <span className="block text-muted-foreground">{row.url ? <Link href={row.url}>{row.issue}</Link> : <span className="font-mono">{row.issue}</span>}</span>
@@ -245,7 +278,7 @@ export default function SprintPage() {
                         {t.points ?? "–"}
                       </TableCell>
                       <TableCell className={`text-xs ${row?.action === "cannot" ? "text-destructive" : row?.action === "none" ? "text-muted-foreground" : ""}`}>
-                        {plan(row)}
+                        {!row && !error ? <><Skeleton className="h-3 w-32" /><span className="sr-only">Checking</span></> : plan(row)}
                       </TableCell>
                     </TableRow>
                   );
