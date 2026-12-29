@@ -8,6 +8,7 @@
  * The same screen serves SpunMeter (`service`), whose rows have the same shape.
  */
 
+import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useEffect, useState } from "react";
 import { addDays, addMonths, addWeeks, format, parseISO } from "date-fns";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -59,6 +60,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 const errorText = (e: unknown) => (e as any)?.data?.error ?? (e as Error)?.message ?? "Request failed";
 
 export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" }: BasecampSyncModalProps) {
+  const ticketLabel = useTicketLabel();
   const spun = service === "spunmeter";
   const name = spun ? "SpunMeter" : "Basecamp";
   const { toast } = useToast();
@@ -318,6 +320,7 @@ export function BasecampSyncModal({ isOpen, onClose, date, service = "basecamp" 
                       <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-2 text-xs">
                           <span className="font-mono font-semibold">{row.ticketId || "No ticket"}</span>
+                          {ticketLabel(row.ticketId) && <span className="rounded border border-border px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground shrink-0">{ticketLabel(row.ticketId)}</span>}
                           <span aria-hidden className={`w-1.5 h-1.5 rounded-full ${STATUS[row.status].dot}`} />
                           <span className="text-muted-foreground">{STATUS[row.status].label.replace("Basecamp", name)}</span>
                         </p>

@@ -7,7 +7,7 @@ import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
 import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
-import { asJiraKey, SPRINT_MANAGEMENT, sprintAt } from "../lib/sprint";
+import { asJiraKey, sprintAt, sprintConfig } from "../lib/sprint";
 import {
   attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
@@ -55,7 +55,7 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
   }
   if (!after) return { ref: null };
   try {
-    const issue = asJiraKey(after.ticketId) === SPRINT_MANAGEMENT
+    const issue = asJiraKey(after.ticketId) === sprintConfig.ticket
       ? await managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date))
       : await findIssue(call, after.ticketId, await whoName(call), [], () => jiraSprint(after.ticketId));
     if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
@@ -69,7 +69,7 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
 async function managementIssue(call: Call, sprint: number | undefined) {
   if (!sprint) throw new Error("no sprint covers that date");
   const issue = await findManagementIssue(call, sprint);
-  if (!issue) throw new Error(`SpunMeter has no "Sprint management" item for s${sprint} yet, ask your TL`);
+  if (!issue) throw new Error(`SpunMeter has no "${sprintConfig.name}" item for s${sprint} yet, ask your TL`);
   return issue;
 }
 
@@ -183,9 +183,9 @@ router.post("/push", async (req, res) => {
 
     const issues = new Map<string, string | undefined>();
     const failed = new Map<string, string>();
-    const isGeneral = (e: LocalRow) => asJiraKey(e.ticketId) === SPRINT_MANAGEMENT;
+    const isGeneral = (e: LocalRow) => asJiraKey(e.ticketId) === sprintConfig.ticket;
     const sprints = safe.some(isGeneral) ? await sprintCalendar(dates[0]) : [];
-    const keyOf = (e: LocalRow) => (isGeneral(e) ? `${SPRINT_MANAGEMENT} s${sprintAt(sprints, e.date) ?? "?"}` : e.ticketId);
+    const keyOf = (e: LocalRow) => (isGeneral(e) ? `${sprintConfig.ticket} s${sprintAt(sprints, e.date) ?? "?"}` : e.ticketId);
     for (const key of new Set(safe.filter(isGeneral).map(keyOf))) {
       try {
         issues.set(key, await managementIssue(call, Number(key.split(" s")[1]) || undefined));

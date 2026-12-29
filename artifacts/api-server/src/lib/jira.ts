@@ -1,7 +1,7 @@
 // What a new SpunMeter issue needs to know about its Jira ticket.
 import axios from "axios";
 import { getCredential } from "./credentials";
-import { SPRINT_FIELDS, SPRINT_MANAGEMENT, sprintName } from "./sprint";
+import { SPRINT_FIELDS, sprintConfig, sprintName } from "./sprint";
 
 export async function jiraTicket(key: string) {
   if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(key)) throw new Error("not a Jira ticket number");
@@ -53,7 +53,7 @@ export async function sprintCalendar(since: string) {
     const r = await axios.get(`${base}/rest/api/3/search/jql`, {
       auth: { username: email, password: token }, timeout: 30_000,
       params: {
-        jql: `project = ${SPRINT_MANAGEMENT.split("-")[0]} AND sprint is not EMPTY ORDER BY updated DESC`,
+        jql: `project = ${sprintConfig.ticket.split("-")[0]} AND sprint is not EMPTY ORDER BY updated DESC`,
         fields: SPRINT_FIELDS, maxResults: 100, nextPageToken,
       },
     });

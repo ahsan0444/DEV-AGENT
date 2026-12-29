@@ -18,6 +18,7 @@
  *   - Copy icon → copies the day's log as plain text to clipboard
  */
 
+import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Link } from "wouter";
 import { format, addDays, subDays, parseISO, isToday as dateFnsIsToday } from "date-fns";
@@ -178,6 +179,7 @@ interface SortableEntryCardProps {
 }
 
 function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color }: SortableEntryCardProps) {
+  const label = useTicketLabel();
   const spunmeter = useSpunmeter().data?.configured;
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: entry.id.toString(),
@@ -223,6 +225,7 @@ function SortableEntryCard({ entry, onEdit, onDelete, onContinue, isLast, color 
               <span aria-hidden className={`w-2.5 h-2.5 rounded-sm ${TICKET_COLORS[color].fill}`} />
               {entry.ticketId}
             </span>
+            {label(entry.ticketId) && <span className="rounded border border-border px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground shrink-0">{label(entry.ticketId)}</span>}
           </div>
 
           {/* Duration pill — replaced by action icons on hover (hover-only, so hidden

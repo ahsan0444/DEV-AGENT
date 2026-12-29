@@ -25,4 +25,8 @@ export interface AppSettings {
   targetHoursPerDay: number;
   /** Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several) */
   gitReposRoot?: string;
+  /** Ticket for general work, logged on each sprint's own item */
+  sprintTicket?: string;
+  /** One "KEY = Label" per line, shown beside the ticket */
+  ticketLabels?: string;
 }

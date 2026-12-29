@@ -82,6 +82,8 @@ const settingsSchema = z.object({
   workdayEnd: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   targetHoursPerDay: z.coerce.number().min(1, "Must be at least 1").max(24, "Must be 24 or less"),
   gitReposRoot: z.string().optional(),
+  sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+)?$/, "Use a ticket key like OMGXI-6874"),
+  ticketLabels: z.string().max(2000, "Too long"),
 });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
@@ -329,6 +331,8 @@ export default function SettingsPage() {
       workdayEnd: "17:00",
       targetHoursPerDay: 8,
       gitReposRoot: "",
+      sprintTicket: "",
+      ticketLabels: "",
     },
   });
 
@@ -346,6 +350,8 @@ export default function SettingsPage() {
         workdayEnd: settings.workdayEnd || "17:00",
         targetHoursPerDay: settings.targetHoursPerDay ?? 8,
         gitReposRoot: settings.gitReposRoot || "",
+        sprintTicket: settings.sprintTicket || "",
+        ticketLabels: settings.ticketLabels || "",
       });
     }
   }, [settings, form]);
@@ -362,6 +368,8 @@ export default function SettingsPage() {
       workdayEnd: data.workdayEnd,
       targetHoursPerDay: data.targetHoursPerDay,
       gitReposRoot: data.gitReposRoot || "",
+      sprintTicket: data.sprintTicket,
+      ticketLabels: data.ticketLabels,
     });
   };
 
@@ -637,6 +645,37 @@ export default function SettingsPage() {
                               <FormControl>
                                 <Input placeholder="/Users/you/Projects" {...field} className="text-sm font-mono" />
                               </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </FormSection>
+
+                      <FormSection icon={Layers} title="Tickets" description="General work and the labels shown beside ticket numbers.">
+                        <FormField
+                          control={form.control}
+                          name="sprintTicket"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="text-xs text-foreground/80 uppercase tracking-wider">Sprint Ticket</FormLabel>
+                              <FormControl>
+                                <Input placeholder="OMGXI-6874" {...field} className="text-sm font-mono" />
+                              </FormControl>
+                              <FormDescription className="text-xs">Time on this ticket goes to that sprint's item, named by its label below.</FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name="ticketLabels"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="text-xs text-foreground/80 uppercase tracking-wider">Ticket Labels</FormLabel>
+                              <FormControl>
+                                <Textarea rows={3} placeholder="OMGXI-6874 = Sprint management" {...field} className="text-sm font-mono" />
+                              </FormControl>
+                              <FormDescription className="text-xs">One per line: ticket = label.</FormDescription>
                               <FormMessage />
                             </FormItem>
                           )}

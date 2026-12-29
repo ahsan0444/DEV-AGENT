@@ -9,12 +9,35 @@ export function sprintName(fields: Record<string, any>): string {
 }
 
 // General work (standups, reviews, meetings) goes on the "Sprint management" item
-// the TL makes each sprint. They write its key as OMG-6874, without the XI.
-export const SPRINT_MANAGEMENT = "OMGXI-6874";
+// the TL makes each sprint. Both its ticket and its name come from Settings.
+export const DEFAULT_SPRINT_TICKET = "OMGXI-6874";
+export const DEFAULT_TICKET_LABELS = `${DEFAULT_SPRINT_TICKET} = Sprint management`;
 
-export const asJiraKey = (key: string) => (key.toUpperCase() === "OMG-6874" ? SPRINT_MANAGEMENT : key);
+export const sprintConfig = { ticket: DEFAULT_SPRINT_TICKET, name: "Sprint management" };
 
-export const isManagementItem = (title: string) => /\bOMG(?:XI)?-6874\s*-\s*Sprint management/i.test(title);
+/** `labels` holds one "KEY = Label" per line; the sprint ticket's label is the item's name. */
+export function setSprintConfig(ticket: string | null, labels: string | null) {
+  sprintConfig.ticket = (ticket?.trim() || DEFAULT_SPRINT_TICKET).toUpperCase();
+  const line = (labels ?? DEFAULT_TICKET_LABELS).split("\n")
+    .map(l => l.split("="))
+    .find(([key, name]) => key.trim().toUpperCase() === sprintConfig.ticket && name?.trim());
+  sprintConfig.name = line ? line.slice(1).join("=").trim() : "Sprint management";
+}
+
+// TLs sometimes write the project key short (OMG-6874 for OMGXI-6874).
+const isShortKey = (key: string) => {
+  const [project, number] = key.toUpperCase().split("-");
+  const [full, wanted] = sprintConfig.ticket.split("-");
+  return number === wanted && !!project && full.startsWith(project);
+};
+
+export const asJiraKey = (key: string) => (isShortKey(key) ? sprintConfig.ticket : key);
+
+export function isManagementItem(title: string) {
+  const name = sprintConfig.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const key = new RegExp(`\\b([A-Z]+-\\d+)\\s*-\\s*${name}`, "i").exec(title)?.[1];
+  return !!key && isShortKey(key);
+}
 
 /** Number of the sprint ("S207 (TBC)") that had last started on `date`. */
 export function sprintAt(sprints: { name?: string; startDate?: string }[], date: string): number | undefined {

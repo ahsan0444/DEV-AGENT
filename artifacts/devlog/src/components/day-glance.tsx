@@ -5,6 +5,7 @@
  *   MonthStrip — hours per day against the target; click a day to open it
  *   DayRibbon  — the day as a horizontal timeline; click a gap to log it, a block to edit it
  */
+import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useEffect, useMemo, useRef } from "react";
 import { addMonths, format, parseISO } from "date-fns";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
@@ -169,6 +170,7 @@ interface DayRibbonProps {
 }
 
 export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, nowMinutes, onEdit, onLog }: DayRibbonProps) {
+  const label = useTicketLabel();
   const win = ribbonWindow(entries, workdayStart, targetHours);
   const at = (start: number, end: number) => {
     const { left, width } = place(start, end, win);
@@ -239,7 +241,7 @@ export function DayRibbon({ entries, slots, colors, workdayStart, targetHours, n
               key={entry.id}
               type="button"
               aria-label={`Edit ${entry.ticketId}, ${entry.startTime} to ${entry.endTime}: ${entry.description}`}
-              title={`${entry.startTime}–${entry.endTime}  ${entry.ticketId}\n${entry.description}`}
+              title={`${entry.startTime}–${entry.endTime}  ${entry.ticketId}${label(entry.ticketId) ? ` (${label(entry.ticketId)})` : ""}\n${entry.description}`}
               onClick={() => onEdit(entry)}
               style={at(toMinutes(entry.startTime), toMinutes(entry.endTime))}
               className={cn(

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asJiraKey, isManagementItem, sprintAt, sprintName } from "../src/lib/sprint.ts";
+import { asJiraKey, isManagementItem, sprintAt, sprintName, setSprintConfig } from "../src/lib/sprint.ts";
 
 test("reads the latest sprint from whichever field the Jira site uses", () => {
   assert.equal(sprintName({ customfield_10006: [{ name: "S207 (TBC)" }, { name: "S206" }], customfield_10020: null }), "S207 (TBC)");
@@ -20,5 +20,17 @@ test("general work goes by the date's sprint, whichever way the TL wrote the key
   assert.equal(sprintAt(sprints, "2026-11-01"), undefined);
   assert.ok(isManagementItem("https://x/browse/OMG-6874 - Sprint management"));
   assert.ok(!isManagementItem("https://x/browse/OMGXI-6874 - Billing contact"));
+  assert.equal(asJiraKey("OMG-6874"), "OMGXI-6874");
+});
+
+test("sprint ticket and its item name come from settings", () => {
+  setSprintConfig("abc-12", "ABC-1 = Other\nABC-12 = Team time (general)");
+  try {
+    assert.equal(asJiraKey("AB-12"), "ABC-12");
+    assert.equal(isManagementItem("https://x/browse/AB-12 - Team time (general)"), true);
+    assert.equal(isManagementItem("https://x/browse/OMG-6874 - Sprint management"), false);
+  } finally {
+    setSprintConfig(null, null);
+  }
   assert.equal(asJiraKey("OMG-6874"), "OMGXI-6874");
 });

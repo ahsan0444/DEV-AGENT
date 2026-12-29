@@ -10,6 +10,8 @@
  *   emailGreeting        — email opening line (e.g. "AOA Sir,")
  *   emailSignature       — closing signature block (multi-line)
  *   gitReposRoot         — local folder scanned for git repos ("Reconstruct Day")
+ *   sprintTicket         — ticket for general work, logged on each sprint's own item
+ *   ticketLabels         — one "KEY = Label" per line, shown beside the ticket
  *
  * Service credentials (tokens, passwords) are stored encrypted via credentials.ts.
  */
@@ -23,6 +25,7 @@ import axios from "axios";
 import { lookup as dnsLookup } from "dns/promises";
 import { getCredential, setCredential } from "../lib/credentials.js";
 import { connect } from "../lib/spunmeter";
+import { DEFAULT_SPRINT_TICKET, DEFAULT_TICKET_LABELS, setSprintConfig } from "../lib/sprint";
 
 const router = Router();
 
@@ -38,6 +41,11 @@ async function setSetting(key: string, value: string) {
   } else {
     await db.insert(settingsTable).values({ key, value });
   }
+}
+
+// Read per request, so a change applies at once and nothing caches a stale ticket.
+export async function loadSprintConfig() {
+  setSprintConfig(await getSetting("sprintTicket"), await getSetting("ticketLabels"));
 }
 
 // Last 3 sprints × 2 lists each = 6 sprint IDs kept automatically
@@ -72,7 +80,7 @@ function parseJsonIds(raw: string | null, fallback: string[]): string[] {
 // GET /api/settings
 router.get("/", async (req, res) => {
   try {
-    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot] = await Promise.all([
+    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot, storedSprintTicket, storedTicketLabels] = await Promise.all([
       getSetting("basecampTodoListIds"),
       getSetting("basecampPermanentListIds"),
       getSetting("emailRecipients"),
@@ -83,6 +91,8 @@ router.get("/", async (req, res) => {
       getSetting("workdayEnd"),
       getSetting("targetHoursPerDay"),
       getSetting("gitReposRoot"),
+      getSetting("sprintTicket"),
+      getSetting("ticketLabels"),
     ]);
 
     res.json({
@@ -96,6 +106,8 @@ router.get("/", async (req, res) => {
       workdayEnd: storedWorkdayEnd ?? DEFAULT_WORKDAY_END,
       targetHoursPerDay: Number(storedTargetHours ?? DEFAULT_TARGET_HOURS),
       gitReposRoot: storedGitReposRoot ?? "",
+      sprintTicket: storedSprintTicket || DEFAULT_SPRINT_TICKET,
+      ticketLabels: storedTicketLabels ?? DEFAULT_TICKET_LABELS,
     });
   } catch (err) {
     req.log.error(err);
@@ -116,6 +128,8 @@ router.put("/", async (req, res) => {
     workdayEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
     targetHoursPerDay: z.number().min(1).max(24).optional(),
     gitReposRoot: z.string().optional(),
+    sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+)?$/).optional(),
+    ticketLabels: z.string().max(2000).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
@@ -142,10 +156,14 @@ router.put("/", async (req, res) => {
       ops.push(setSetting("targetHoursPerDay", String(parsed.data.targetHoursPerDay)));
     if (parsed.data.gitReposRoot !== undefined)
       ops.push(setSetting("gitReposRoot", parsed.data.gitReposRoot));
+    if (parsed.data.sprintTicket !== undefined)
+      ops.push(setSetting("sprintTicket", parsed.data.sprintTicket));
+    if (parsed.data.ticketLabels !== undefined)
+      ops.push(setSetting("ticketLabels", parsed.data.ticketLabels));
 
     await Promise.all(ops);
 
-    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot] = await Promise.all([
+    const [storedSprint, storedPermanent, storedRecipients, storedCc, storedGreeting, storedSignature, storedWorkdayStart, storedWorkdayEnd, storedTargetHours, storedGitReposRoot, storedSprintTicket, storedTicketLabels] = await Promise.all([
       getSetting("basecampTodoListIds"),
       getSetting("basecampPermanentListIds"),
       getSetting("emailRecipients"),
@@ -156,6 +174,8 @@ router.put("/", async (req, res) => {
       getSetting("workdayEnd"),
       getSetting("targetHoursPerDay"),
       getSetting("gitReposRoot"),
+      getSetting("sprintTicket"),
+      getSetting("ticketLabels"),
     ]);
 
     res.json({
@@ -169,6 +189,8 @@ router.put("/", async (req, res) => {
       workdayEnd: storedWorkdayEnd ?? DEFAULT_WORKDAY_END,
       targetHoursPerDay: Number(storedTargetHours ?? DEFAULT_TARGET_HOURS),
       gitReposRoot: storedGitReposRoot ?? "",
+      sprintTicket: storedSprintTicket || DEFAULT_SPRINT_TICKET,
+      ticketLabels: storedTicketLabels ?? DEFAULT_TICKET_LABELS,
     });
   } catch (err) {
     req.log.error(err);

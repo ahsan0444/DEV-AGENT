@@ -31,7 +31,7 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
-import { asJiraKey, isManagementItem, SPRINT_MANAGEMENT, sprintAt, sprintName } from "../lib/sprint.js";
+import { asJiraKey, isManagementItem, sprintAt, sprintConfig, sprintName } from "../lib/sprint.js";
 import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
@@ -1878,7 +1878,7 @@ async function submitDay(req: Request, res: Response) {
           const item = (await fetchSprintListTodos(listId)).find(t => isManagementItem(t.content));
           if (item) return { ...item, listId };
         }
-        throw new Error(`no "Sprint management" to-do in s${sprint} Sprint Tasks: ask your TL, or add that list in Settings`);
+        throw new Error(`no "${sprintConfig.name}" to-do in s${sprint} Sprint Tasks: ask your TL, or add that list in Settings`);
       }
 
       for (const entry of entries) {
@@ -1906,7 +1906,7 @@ async function submitDay(req: Request, res: Response) {
             }
           }
 
-          const general = asJiraKey(ticketNumber) === SPRINT_MANAGEMENT;
+          const general = asJiraKey(ticketNumber) === sprintConfig.ticket;
           let todo = general ? await findManagementTodo() : await findTodoInLatestSprint(ticketNumber);
           // Only my own tickets: reviewing or discussing one doesn't make it mine,
           // and the team's Sprint management item is nobody's to claim.

@@ -17,4 +17,6 @@ export interface UpdateSettingsInput {
   workdayEnd?: string;
   targetHoursPerDay?: number;
   gitReposRoot?: string;
+  sprintTicket?: string;
+  ticketLabels?: string;
 }

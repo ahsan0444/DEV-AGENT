@@ -771,6 +771,12 @@ components:
         gitReposRoot:
           type: string
           description: Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several)
+        sprintTicket:
+          type: string
+          description: Ticket for general work, logged on each sprint's own item
+        ticketLabels:
+          type: string
+          description: One "KEY = Label" per line, shown beside the ticket
       required:
         - basecampTodoListIds
         - emailRecipients
@@ -804,6 +810,10 @@ components:
         targetHoursPerDay:
           type: number
         gitReposRoot:
+          type: string
+        sprintTicket:
+          type: string
+        ticketLabels:
           type: string
 
     RecentTicketsResponse:

@@ -477,6 +477,14 @@ export const GetSettingsResponse = zod.object({
     .describe(
       'Local folder scanned for git repos, used by \"Draft My Day\" (comma-separated for several)',
     ),
+  sprintTicket: zod
+    .string()
+    .optional()
+    .describe("Ticket for general work, logged on each sprint's own item"),
+  ticketLabels: zod
+    .string()
+    .optional()
+    .describe('One \"KEY = Label\" per line, shown beside the ticket'),
 });
 
 /**
@@ -493,6 +501,8 @@ export const UpdateSettingsBody = zod.object({
   workdayEnd: zod.string().optional(),
   targetHoursPerDay: zod.number().optional(),
   gitReposRoot: zod.string().optional(),
+  sprintTicket: zod.string().optional(),
+  ticketLabels: zod.string().optional(),
 });
 
 export const UpdateSettingsResponse = zod.object({
@@ -525,6 +535,14 @@ export const UpdateSettingsResponse = zod.object({
     .describe(
       'Local folder scanned for git repos, used by \"Draft My Day\" (comma-separated for several)',
     ),
+  sprintTicket: zod
+    .string()
+    .optional()
+    .describe("Ticket for general work, logged on each sprint's own item"),
+  ticketLabels: zod
+    .string()
+    .optional()
+    .describe('One \"KEY = Label\" per line, shown beside the ticket'),
 });
 
 /**

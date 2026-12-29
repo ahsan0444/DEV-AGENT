@@ -10,6 +10,7 @@
  * never sends without an explicit action, and keeps warnings visible rather
  * than collapsed.
  */
+import { useTicketLabel } from "@/hooks/use-ticket-label";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSpunmeter } from "@/hooks/use-spunmeter";
 import { useState, useEffect, useCallback } from "react";
@@ -63,6 +64,7 @@ type PreviewState = "idle" | "loading" | "ready" | "error";
 export function SubmitDayModal({
   isOpen, onClose, date, entries, onSubmit, isSubmitting, submitResult
 }: SubmitDayModalProps) {
+  const label = useTicketLabel();
   const [sendEmail, setSendEmail] = useState(true);
   const [pushToBasecamp, setPushToBasecamp] = useState(true);
   const spunmeter = useSpunmeter().data?.configured;
@@ -260,6 +262,7 @@ export function SubmitDayModal({
                         <div key={e.id} className="flex items-center gap-3 px-3 py-2 text-xs hover:bg-muted/40 transition-colors">
                           <span className="font-mono text-muted-foreground shrink-0">{e.startTime}–{e.endTime}</span>
                           <span className="font-mono font-semibold text-primary shrink-0">{e.ticketId}</span>
+                          {label(e.ticketId) && <span className="rounded border border-border px-1.5 py-px font-sans text-[10px] font-medium text-muted-foreground shrink-0">{label(e.ticketId)}</span>}
                           <span className="text-foreground/80 truncate flex-1">{e.description}</span>
                           {e.basecampSynced && (
                             <Badge variant="outline" className="text-[9px] px-1 h-4 border-green-500/30 text-green-500 dark:text-green-400 shrink-0">In Basecamp</Badge>
