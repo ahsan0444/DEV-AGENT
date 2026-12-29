@@ -9,11 +9,13 @@ import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/not-found";
+import { useAutoQa } from "@/hooks/use-auto-qa";
 
 // Lazy-loaded so each route's dependencies (recharts, dnd-kit, framer-motion,
 // etc.) only load when that route is actually visited, instead of all being
 // bundled into the initial page load.
 const DailyLog = lazy(() => import("@/pages/daily-log"));
+const SprintPage = lazy(() => import("@/pages/sprint"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
 const AnalyticsPage = lazy(() => import("@/pages/analytics"));
 
@@ -35,10 +37,12 @@ const queryClient = new QueryClient({
  * Defines the main application routes.
  */
 function Router() {
+  useAutoQa();
   return (
     <Suspense fallback={null}>
       <Switch>
         <Route path="/" component={DailyLog} />
+        <Route path="/sprint" component={SprintPage} />
         <Route path="/settings" component={SettingsPage} />
         <Route path="/analytics" component={AnalyticsPage} />
         {/* Catch-all route for unknown paths */}

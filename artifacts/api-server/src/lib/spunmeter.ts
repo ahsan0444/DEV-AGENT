@@ -100,17 +100,20 @@ export function pickIssue(ticket: string, issues: Issue[], me: string, recent: s
 
 /** Closed work of an earlier sprint than the ticket is in now: it takes no more time. */
 async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>) {
-  if (issue.status !== "Done") return false;
-  const { parent } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
+  // Asked by category, so a renamed or added done status still counts.
+  const { parent, statusCategory } = await call<{ parent?: string; statusCategory?: string }>("get_issue", { key: issue.key, comments: 0 });
+  if (statusCategory !== "done") return false;
   const had = parent?.match(/\bs(\d+) Sprint (?:Bugs|Tasks)/i)?.[1];
   const now = had ? (await sprintOf()).match(/\d+/)?.[0] : undefined;
   return !!had && !!now && Number(had) < Number(now);
 }
 
-/** `sprintOf` names the ticket's Jira sprint; without it any issue will do. */
-export async function findIssue(call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>) {
+/** `sprintOf` names the ticket's Jira sprint; without it any issue will do. `skip` holds keys never to pick. */
+export async function findIssue(
+  call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>, skip = new Set<string>(),
+) {
   const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
-  let left = reply.issues ?? [];
+  let left = (reply.issues ?? []).filter(i => !skip.has(i.key));
   for (;;) {
     const key = pickIssue(ticket, left, me, recent);
     if (!key || !sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf))) return key;
@@ -190,11 +193,27 @@ export async function attendanceAction(token: string, path: string, body: unknow
 }
 
 /** The company project new issues go in. */
-const PROJECT = "OA";
+export const PROJECT = "OA";
+
+/** QA's own copies of a ticket: the issues under the QA epic that are about it. */
+export async function qaCopies(call: Call, epic: string, ticket: string) {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    query: `parent = ${epic} AND text ~ ${JSON.stringify(ticket)}`, status: "any", limit: 100,
+  });
+  // A title naming another ticket is about that one; one naming none matched in its description.
+  return (reply.issues ?? []).filter(i => mentions(i.title, ticket) || !i.title.match(JIRA_KEY));
+}
+
+export async function findQaEpic(call: Call): Promise<string | undefined> {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    query: `project = ${PROJECT} AND type = Epic AND text ~ "QA Testing"`, status: "any", limit: 20,
+  });
+  return reply.issues?.find(i => i.title.trim().toLowerCase() === "qa testing")?.key;
+}
 
 /**
- * Sprint epics are named like "s207 Sprint Bugs". Take the one of the ticket's
- * Jira sprint, else the newest that isn't finished.
+ * Sprint epics are named like "s207 Sprint Bugs". A ticket in a sprint goes
+ * under that sprint's epic or nowhere; one in no sprint takes the newest open one.
  */
 export function pickEpic(epics: { key: string; title: string; status?: string }[], sprint: string, isBug: boolean): string | undefined {
   const named = epics
@@ -202,19 +221,19 @@ export function pickEpic(epics: { key: string; title: string; status?: string }[
     .filter(e => e.n)
     .sort((a, b) => Number(b.n) - Number(a.n));
   const wanted = sprint.match(/\d+/)?.[0];
-  return (named.find(e => e.n === wanted) ?? named.find(e => e.status !== "Done"))?.key;
+  return (wanted ? named.find(e => e.n === wanted) : named[0])?.key;
 }
 
-const sprintEpics = async (call: Call, isBug: boolean) => {
+const sprintEpics = async (call: Call, isBug: boolean, status = "any") => {
   const reply = await call<{ issues?: { key: string; title: string; status?: string }[] }>("search_issues", {
     query: `project = ${PROJECT} AND type = Epic AND text ~ "Sprint ${isBug ? "Bugs" : "Tasks"}" ORDER BY created DESC`,
-    status: "any", limit: 100,
+    status, limit: 100,
   });
   return reply.issues ?? [];
 };
 
-export async function findEpic(call: Call, sprint: string, isBug: boolean) {
-  return pickEpic(await sprintEpics(call, isBug), sprint, isBug);
+export async function findEpic(call: Call, sprint: string, isBug: boolean, chosen?: string) {
+  return chosen || pickEpic(await sprintEpics(call, isBug, /\d/.test(sprint) ? "any" : "open"), sprint, isBug);
 }
 
 /** The TL's issue of that sprint for general work, e.g. "Sprint management". Theirs to create, never ours. */
@@ -228,19 +247,23 @@ export async function findManagementIssue(call: Call, sprint: number, item: Spri
 }
 
 export async function createIssue(
-  call: Call, issue: { ticket: string; title: string; type: string; parent?: string; mine: boolean; sprint?: string },
+  call: Call, issue: {
+    ticket: string; title: string; type: string; parent?: string; mine: boolean; sprint?: string;
+    assignee?: string; find?: () => Promise<string | undefined>;
+  },
 ): Promise<string> {
   try {
     const reply = await call<{ key?: string }>("create_issue", {
       project: PROJECT, title: issue.title.slice(0, 300), type: issue.type,
       ...(issue.parent ? { parent: issue.parent } : {}),
-      ...(issue.mine ? { assignee: "me" } : {}),
+      ...(issue.assignee || issue.mine ? { assignee: issue.assignee || "me" } : {}),
     });
     if (!reply?.key) throw new Error("SpunMeter did not say which issue it created");
     return reply.key;
   } catch (err) {
     // No answer doesn't mean not created: look before anyone tries again.
-    const arrived = timedOut(err) ? await findIssue(call, issue.ticket, "", [], async () => issue.sprint ?? "").catch(() => undefined) : undefined;
+    const find = issue.find ?? (() => findIssue(call, issue.ticket, "", [], async () => issue.sprint ?? ""));
+    const arrived = timedOut(err) ? await find().catch(() => undefined) : undefined;
     if (arrived) return arrived;
     throw err;
   }

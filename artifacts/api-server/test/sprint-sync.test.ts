@@ -1,0 +1,95 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
+import { parseStatuses } from "../src/lib/status.ts";
+
+const url = (key: string) => `https://x/browse/${key} - t`;
+type Fake = { key: string; title: string; parent: string; status: string; assignee?: string; storyPoints?: number; type?: string };
+
+/** A small SpunMeter: enough of search, read, create and change. */
+function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
+  const writes: string[] = [];
+  const epics = [
+    { key: "OA-1", title: "s207 Sprint Tasks", status: "In Progress" },
+    { key: "OA-2", title: "QA Testing", status: "In Progress" },
+  ];
+  const call = (async (tool: string, args: any) => {
+    if (tool === "search_issues") {
+      if (/type = Epic/.test(args.query ?? "")) return { issues: epics };
+      const parent = /parent = (\S+)/.exec(args.query ?? "")?.[1];
+      const text = args.text ?? JSON.parse(/text ~ (".*")/.exec(args.query)![1]);
+      return { issues: issues.filter(i => (!parent || i.parent === parent) && i.title.includes(text)) };
+    }
+    const found = issues.find(i => i.key === args.key);
+    if (tool === "get_issue") {
+      return {
+        ...found, statusCategory: { "To Do": "todo", "In Progress": "in_progress", Done: "done" }[found!.status],
+        canMoveTo: ["To Do", "In Progress", "Done"].filter(s => s !== found!.status),
+      };
+    }
+    writes.push(`${tool} ${JSON.stringify(args)}`);
+    if (tool === "create_issue") {
+      if (slowCreate) throw Object.assign(new Error("slow"), { name: "TimeoutError" });
+      const key = `OA-${100 + issues.length}`;
+      issues.push({ key, title: args.title, parent: args.parent, status: "To Do", assignee: args.assignee });
+      return { key };
+    }
+    if (tool === "transition_issue") found!.status = args.status;
+    if (tool === "update_issue") found!.storyPoints = args.storyPoints;
+    return {};
+  }) as any;
+  return { call, writes };
+}
+
+const ctx: Ctx = {
+  statuses: parseStatuses(["To Do (todo)", "In Progress (in progress)", "Done (done)"]),
+  map: {}, me: "Me", qaEpic: "OA-2", qaOwner: "Lead",
+};
+const ticket = (over: Partial<Ticket> = {}): Ticket => ({
+  key: "AA-1", title: url("AA-1"), jiraStatus: { name: "Dev testing", category: "in_progress" },
+  points: 3, sprint: "S207", isBug: false, isEpic: false, mine: true, ...over,
+});
+
+test("creates what is missing, with its status and points, once", async () => {
+  const { call, writes } = spunmeter([]);
+  assert.equal((await inspect(call, ctx, ticket())).action, "create");
+  assert.equal(writes.length, 0);
+  const done = await apply(call, ctx, ticket());
+  assert.equal(done.issue, "OA-100");
+  assert.match(writes[0], /create_issue.*"parent":"OA-1".*"assignee":"me"/);
+  assert.deepEqual(writes.slice(1).map(w => w.split(" ")[0]).sort(), ["transition_issue", "update_issue"]);
+  assert.equal((await inspect(call, ctx, ticket())).action, "none");
+});
+
+test("holds a ticket whose sprint has no epic, and skips finished ones", async () => {
+  const { call, writes } = spunmeter([]);
+  assert.deepEqual([(await apply(call, ctx, ticket({ sprint: "S208" }))).action, writes.length], ["cannot", 0]);
+  assert.equal((await apply(call, ctx, ticket({ jiraStatus: { name: "Done", category: "done" } }))).action, "none");
+  assert.equal(writes.length, 0);
+});
+
+test("syncs the dev ticket, not QA's copy, and leaves missing points alone", async () => {
+  const { call, writes } = spunmeter([
+    { key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "To Do", storyPoints: 5 },
+    { key: "OA-11", title: url("AA-1"), parent: "OA-2", status: "To Do" },
+    { key: "OA-12", title: url("AA-10"), parent: "OA-1", status: "To Do" },
+  ]);
+  const row = await apply(call, ctx, ticket({ points: undefined, mine: false }));
+  assert.equal(row.issue, "OA-10");
+  assert.deepEqual(writes, ['transition_issue {"key":"OA-10","status":"In Progress"}']);
+});
+
+test("makes one QA ticket, for the owner, under the QA epic", async () => {
+  const { call, writes } = spunmeter([{ key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "To Do" }]);
+  assert.deepEqual(await ensureQa(call, ctx, ticket(), true), { created: true });
+  assert.equal(writes.length, 0);
+  assert.deepEqual(await ensureQa(call, ctx, ticket(), false), { created: true, key: "OA-101" });
+  assert.match(writes[0], /"type":"Task".*"parent":"OA-2".*"assignee":"Lead"/);
+  assert.deepEqual(await ensureQa(call, ctx, ticket(), false), { created: false, key: "OA-101" });
+  assert.equal(writes.length, 1);
+});
+
+test("a timed-out QA creation never passes off the dev ticket", async () => {
+  const { call } = spunmeter([{ key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "To Do" }], { slowCreate: true });
+  await assert.rejects(ensureQa(call, ctx, ticket(), false), /slow/);
+});

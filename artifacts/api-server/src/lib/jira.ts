@@ -2,6 +2,83 @@
 import axios from "axios";
 import { getCredential } from "./credentials";
 import { SPRINT_FIELDS, sprintItems, sprintName } from "./sprint";
+import type { Category } from "./status";
+
+async function jiraApi() {
+  const [rawBaseUrl, email, token] = await Promise.all([
+    getCredential("jira.baseUrl", "JIRA_BASE_URL"),
+    getCredential("jira.userEmail", "JIRA_USER_EMAIL"),
+    getCredential("jira.apiToken", "JIRA_API_TOKEN"),
+  ]);
+  const base = rawBaseUrl?.replace(/\/$/, "");
+  if (!base || !email || !token) throw new Error("Jira is not configured");
+  return { base, options: { auth: { username: email, password: token }, timeout: 30_000 } };
+}
+
+const project = () => sprintItems[0].ticket.split("-")[0];
+const category = (status: any): Category =>
+  status?.statusCategory?.key === "done" ? "done" : status?.statusCategory?.key === "new" ? "todo" : "in_progress";
+
+/** Every status a ticket of this project can be in. */
+export async function jiraStatuses() {
+  const { base, options } = await jiraApi();
+  const reply = await axios.get(`${base}/rest/api/3/project/${project()}/statuses`, options);
+  const all = new Map<string, { name: string; category: Category }>();
+  for (const type of reply.data ?? []) {
+    for (const s of type.statuses ?? []) all.set(s.name, { name: s.name, category: category(s) });
+  }
+  return [...all.values()];
+}
+
+async function search(jql: string, fields: string) {
+  const { base, options } = await jiraApi();
+  const issues: any[] = [];
+  let nextPageToken: string | undefined;
+  do {
+    const r = await axios.get(`${base}/rest/api/3/search/jql`, { ...options, params: { jql, fields, maxResults: 100, nextPageToken } });
+    issues.push(...(r.data.issues ?? []));
+    nextPageToken = r.data.nextPageToken;
+    if (issues.length > 1000) throw new Error("Too many tickets in that sprint to sync safely");
+  } while (nextPageToken);
+  return issues;
+}
+
+/** Everything in one sprint, shaped for syncing. */
+export async function jiraSprintTickets(sprintId: number) {
+  const { base, options } = await jiraApi();
+  // The story point field's id differs between sites, so it is found by name.
+  const fields = await axios.get(`${base}/rest/api/3/field`, options);
+  const pointsField: string | undefined = fields.data?.find((f: any) => /^story points$/i.test(f.name))?.id;
+  const [issues, mine] = await Promise.all([
+    search(`sprint = ${sprintId} ORDER BY key`, ["summary", "issuetype", "status", SPRINT_FIELDS, pointsField].filter(Boolean).join(",")),
+    search(`sprint = ${sprintId} AND assignee WAS currentUser()`, "key"),
+  ]);
+  const my = new Set(mine.map(i => i.key));
+  return issues.map(i => {
+    const points = pointsField ? i.fields?.[pointsField] : undefined;
+    const type: string = i.fields?.issuetype?.name ?? "";
+    return {
+      key: i.key as string,
+      title: `${base}/browse/${i.key} - ${i.fields?.summary ?? ""}`,
+      jiraStatus: { name: String(i.fields?.status?.name ?? ""), category: category(i.fields?.status) },
+      points: typeof points === "number" ? points : undefined,
+      sprint: sprintName(i.fields ?? {}),
+      isBug: /bug/i.test(type),
+      isEpic: /^epic$/i.test(type),
+      mine: my.has(i.key),
+    };
+  });
+}
+
+/** Recent numbered sprints, newest first. */
+export async function jiraSprints() {
+  const all = (await sprintCalendar(new Date().toISOString().slice(0, 10))) as { id?: number; name: string; state?: string }[];
+  const number = (name: string) => Number(name.match(/\d+/)?.[0] ?? 0);
+  return all.filter(s => s.id && /^s\d/i.test(s.name))
+    .sort((a, b) => number(b.name) - number(a.name))
+    .slice(0, 6)
+    .map(s => ({ id: s.id!, name: s.name, active: s.state === "active" }));
+}
 
 export async function jiraTicket(key: string) {
   if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(key)) throw new Error("not a Jira ticket number");

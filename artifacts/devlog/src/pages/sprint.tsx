@@ -1,0 +1,171 @@
+// A sprint's Jira tickets beside SpunMeter's. The table is the preview; Sync writes it.
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Layout } from "@/components/layout";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { sprintApi, type Row, type Sprint, type Ticket } from "@/lib/sprint-api";
+
+const chunks = <T,>(list: T[], size: number) =>
+  Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size));
+
+function plan(row: Row | undefined) {
+  if (!row) return "Checking…";
+  if (row.action === "cannot") return row.why ?? "Can't sync";
+  if (row.action === "none") return row.why ?? "In step";
+  const parts = [
+    row.action === "create" ? "Create" : "",
+    row.setStatus ? `status to ${row.setStatus}` : "",
+    row.setPoints !== undefined ? `points to ${row.setPoints}` : "",
+  ].filter(Boolean).join(", ");
+  return parts.charAt(0).toUpperCase() + parts.slice(1) + (row.why ? `; ${row.why}` : "");
+}
+
+export default function SprintPage() {
+  const sprints = useQuery({ queryKey: ["sprint/sprints"], queryFn: () => sprintApi<{ sprints: Sprint[] }>("sprints") });
+  const [chosen, setChosen] = useState<number>();
+  const sprint = chosen ?? (sprints.data?.sprints.find(s => s.active) ?? sprints.data?.sprints[0])?.id;
+  const tickets = useQuery({
+    queryKey: ["sprint/tickets", sprint],
+    queryFn: () => sprintApi<{ tickets: Ticket[] }>(`tickets?sprint=${sprint}`),
+    enabled: !!sprint,
+  });
+  const [mineOnly, setMineOnly] = useState(true);
+  const [rows, setRows] = useState<Record<string, Row>>({});
+  const [error, setError] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [round, setRound] = useState(0);
+
+  const shown = useMemo(() => (tickets.data?.tickets ?? []).filter(t => !mineOnly || t.mine), [tickets.data, mineOnly]);
+
+  useEffect(() => { setRows({}); setError(""); }, [sprint, tickets.dataUpdatedAt]);
+
+  // Asked in small batches, so the table fills as answers arrive.
+  useEffect(() => {
+    if (!sprint || syncing) return;
+    let stale = false;
+    (async () => {
+      for (const keys of chunks(shown.filter(t => !rows[t.key]).map(t => t.key), 10)) {
+        try {
+          const reply = await sprintApi<{ rows: Row[] }>("inspect", { sprint, keys });
+          if (stale) return;
+          setRows(r => ({ ...r, ...Object.fromEntries(reply.rows.map(x => [x.key, x])) }));
+        } catch (err) {
+          if (!stale) setError((err as Error).message);
+          return;
+        }
+      }
+    })();
+    return () => { stale = true; };
+    // `rows` is left out on purpose: each arriving batch would restart the loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sprint, shown, syncing, round]);
+
+  const count = (action: Row["action"]) => shown.filter(t => rows[t.key]?.action === action).length;
+  const creates = count("create");
+  const updates = count("update");
+  const checking = shown.some(t => !rows[t.key]) && !error;
+
+  const sync = async () => {
+    setSyncing(true);
+    setError("");
+    const keys = shown.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? "")).map(t => t.key);
+    try {
+      for (const batch of chunks(keys, 5)) {
+        const reply = await sprintApi<{ rows: Row[] }>("sync", { sprint, keys: batch });
+        setRows(r => ({ ...r, ...Object.fromEntries(reply.rows.map(x => [x.key, {
+          ...x,
+          // What was just written now reads as done.
+          ...(x.action === "cannot" ? {} : {
+            action: "none" as const, status: x.setStatus ?? x.status, points: x.setPoints ?? x.points,
+            why: x.action === "none" ? x.why : "Synced",
+          }),
+        }])) }));
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const failure = error || (sprints.error as Error | null)?.message || (tickets.error as Error | null)?.message;
+
+  return (
+    <Layout>
+      <div className="h-full overflow-y-auto">
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-4">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground pl-10 lg:pl-0">Sprint</h1>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Select value={sprint ? String(sprint) : ""} onValueChange={v => setChosen(Number(v))} disabled={syncing}>
+              <SelectTrigger className="w-48" aria-label="Sprint"><SelectValue placeholder="Sprint" /></SelectTrigger>
+              <SelectContent>
+                {sprints.data?.sprints.map(s => <SelectItem key={s.id} value={String(s.id)}>{s.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-2">
+              <Switch id="mine" checked={mineOnly} onCheckedChange={setMineOnly} disabled={syncing} />
+              <Label htmlFor="mine">Mine only</Label>
+            </div>
+            <div className="ml-auto flex gap-2">
+              <Button variant="outline" disabled={syncing || tickets.isFetching} onClick={() => { setRows({}); setError(""); setRound(n => n + 1); tickets.refetch(); }}>
+                Refresh
+              </Button>
+              <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
+                {syncing ? "Syncing…" : checking ? "Checking…" : creates + updates ? `Create ${creates}, update ${updates}` : "All in step"}
+              </Button>
+            </div>
+          </div>
+
+          {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
+
+          {sprints.isLoading || tickets.isLoading ? (
+            <Skeleton className="h-40 w-full" />
+          ) : !shown.length ? (
+            !failure && <p className="text-sm text-muted-foreground">No tickets here{mineOnly ? ". Turn off Mine only to see everyone's." : "."}</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Ticket</TableHead>
+                  <TableHead>Jira</TableHead>
+                  <TableHead>SpunMeter</TableHead>
+                  <TableHead className="text-right">Points</TableHead>
+                  <TableHead>Sync will</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {shown.map(t => {
+                  const row = rows[t.key];
+                  return (
+                    <TableRow key={t.key}>
+                      <TableCell className="max-w-xs">
+                        <span className="font-mono text-xs">{t.key}</span>
+                        <p className="truncate text-xs text-muted-foreground" title={t.title}>{t.title.split(" - ").slice(1).join(" - ")}</p>
+                      </TableCell>
+                      <TableCell className="text-xs">{t.jiraStatus.name}</TableCell>
+                      <TableCell className="text-xs">
+                        {row?.issue ? <>{row.status}<span className="block font-mono text-muted-foreground">{row.issue}</span></> : row ? "No ticket" : ""}
+                      </TableCell>
+                      <TableCell className="text-right text-xs tabular-nums">
+                        {t.points ?? "–"}{row?.issue && row.points !== t.points ? ` (${row.points ?? "–"} there)` : ""}
+                      </TableCell>
+                      <TableCell className={`text-xs ${row?.action === "cannot" ? "text-destructive" : row?.action === "none" ? "text-muted-foreground" : ""}`}>
+                        {plan(row)}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      </div>
+    </Layout>
+  );
+}

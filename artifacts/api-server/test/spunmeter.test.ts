@@ -175,7 +175,8 @@ test("skips a closed issue of an earlier sprint", async () => {
   ];
   const parents: Record<string, string> = { "OA-1": "OA-9 s204 Sprint Bugs" };
   const call = (async (tool: string, args: any) =>
-    tool === "search_issues" ? { issues } : { parent: parents[args.key] }) as any;
+    tool === "search_issues" ? { issues }
+      : { parent: parents[args.key], statusCategory: issues.find(i => i.key === args.key)?.status === "Done" ? "done" : "in_progress" }) as any;
   const find = (sprint: string, list = ["OA-1"]) => findIssue(call, "OMGXI-10952", "Me", list, async () => sprint);
   assert.equal(await find("Sprint 207"), "OA-2");
   assert.equal(await find("Sprint 204"), "OA-1"); // same sprint: a late fix stays on its issue

@@ -16,7 +16,7 @@ import { useTheme } from "next-themes";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import {
   LayoutDashboard, Settings, BarChart2, Menu, X,
-  CheckCircle2, AlertTriangle, XCircle, Loader2, Sun, Moon, Keyboard,
+  CheckCircle2, AlertTriangle, XCircle, Loader2, Sun, Moon, Keyboard, RefreshCw,
 } from "lucide-react";
 import { useGetServicesStatus } from "@workspace/api-client-react";
 import { cn, MOD } from "@/lib/utils";
@@ -32,6 +32,7 @@ interface LayoutProps {
 
 const NAV_ITEMS = [
   { href: "/", icon: LayoutDashboard, label: "Daily Log" },
+  { href: "/sprint", icon: RefreshCw, label: "Sprint" },
   { href: "/analytics", icon: BarChart2, label: "Analytics" },
   { href: "/settings", icon: Settings, label: "Settings" },
 ];

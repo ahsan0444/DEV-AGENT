@@ -9,6 +9,7 @@
  * longer hide from each other behind tabs.
  */
 
+import { SpunmeterSettings } from "@/components/spunmeter-settings";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -738,6 +739,7 @@ export default function SettingsPage() {
                 )}
               </CardContent>
             </Card>
+            <div className="mt-4"><SpunmeterSettings /></div>
             </TabsContent>
           </Tabs>
 

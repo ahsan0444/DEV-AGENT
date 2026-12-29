@@ -8,8 +8,10 @@ import { getCredential } from "../lib/credentials";
 import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
+import { loadConfig, writing, type SpunmeterConfig } from "../lib/sprint-config";
+import { ensureQa, notMine } from "../lib/sprint-sync";
 import {
-  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, findQaEpic, qaCopies, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
 
 const router = Router();
@@ -56,9 +58,15 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
   if (!after) return { ref: null };
   try {
     const item = sprintItem(after.ticketId);
-    const issue = item
-      ? await managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date), item)
-      : await findIssue(call, after.ticketId, await whoName(call), [], () => jiraSprint(after.ticketId));
+    let issue: string | undefined;
+    if (item) {
+      issue = await managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date), item);
+    } else {
+      const [cfg, me] = await Promise.all([loadConfig(), whoName(call)]);
+      const qaEpic = cfg.qaEpic || await findQaEpic(call);
+      issue = await issueFor(call, cfg, qaEpic, after.ticketId, me, []);
+      if (!issue && cfg.logQa) issue = (await qaTicket(call, cfg, qaEpic, me, after.ticketId, (await jiraTicket(after.ticketId)).title)).key;
+    }
     if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
     const entry = { issue, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
     return { ref: await logEntry(call, entry, new Set()) };
@@ -66,6 +74,25 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
     return { ref: null, warning: `Removed from SpunMeter but not logged again (${err instanceof Error ? err.message : err}). Push it from Sync with SpunMeter.` };
   }
 }
+
+/**
+ * The issue a ticket's time belongs on. A ticket has a dev issue and may have
+ * QA's copy: "I log QA time" picks the copy, otherwise it is never picked.
+ */
+async function issueFor(
+  call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, ticket: string, me: string, recent: string[],
+) {
+  if (cfg.logQa) {
+    if (!qaEpic) throw new Error("SpunMeter has no QA Testing epic; pick one in Settings");
+    const copies = await qaCopies(call, qaEpic, ticket);
+    return (copies.find(c => c.assignee === me) ?? copies[0])?.key;
+  }
+  return findIssue(call, ticket, me, recent, () => jiraSprint(ticket), await notMine(call, qaEpic, ticket, me));
+}
+
+const qaTicket = (call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, me: string, ticket: string, title: string) =>
+  ensureQa(call, { statuses: [], map: {}, me, qaEpic, qaOwner: cfg.qaOwner },
+    { key: ticket, title, jiraStatus: { name: "", category: "in_progress" }, sprint: "", isBug: false, isEpic: false, mine: false }, false);
 
 async function managementIssue(call: Call, sprint: number | undefined, item: SprintItem) {
   if (!sprint) throw new Error("no sprint covers that date");
@@ -156,16 +183,14 @@ router.post("/attendance", async (req, res) => {
   }
 });
 
-let pushing = false;
-
 router.post("/push", async (req, res) => {
   const parsed = z.object({
     ids: z.array(z.number().int()).min(1).max(500),
     dryRun: z.boolean().default(false),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
-  if (pushing) return res.status(409).json({ error: "A push to SpunMeter is already running" });
-  pushing = true;
+  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
+  writing.busy = true;
   try {
     const { ids, dryRun } = parsed.data;
     const wanted: Row[] = await db.select().from(timeEntriesTable).where(inArray(timeEntriesTable.id, ids));
@@ -182,6 +207,9 @@ router.post("/push", async (req, res) => {
     const safe = sendable(rows, sent).filter(l => ids.includes(l.id));
     const recent = [...remote.map(r => r.issueKey), ...(history.list ?? []).map(e => (e.issue ?? "").split(" ")[0])];
 
+    const cfg = await loadConfig();
+    const qaEpic = cfg.qaEpic || await findQaEpic(call);
+    const mode = cfg.logQa ? "qa" : "dev";
     const issues = new Map<string, string | undefined>();
     const failed = new Map<string, string>();
     const isGeneral = (e: LocalRow) => !!sprintItem(e.ticketId);
@@ -198,12 +226,12 @@ router.post("/push", async (req, res) => {
     const tickets = [...new Set(safe.filter(e => !isGeneral(e)).map(e => e.ticketId))];
     for (let i = 0; i < tickets.length; i += 5) {
       await Promise.all(tickets.slice(i, i + 5).map(async ticket => {
-        const hit = known.get(ticket);
+        const hit = known.get(`${mode} ${ticket}`);
         if (hit && Date.now() - hit.at < KEEP_MS) return void issues.set(ticket, hit.issue);
         try {
-          const issue = await findIssue(call, ticket, me, recent, () => jiraSprint(ticket));
+          const issue = await issueFor(call, cfg, qaEpic, ticket, me, recent);
           issues.set(ticket, issue);
-          if (issue) known.set(ticket, { issue, at: Date.now() });
+          if (issue) known.set(`${mode} ${ticket}`, { issue, at: Date.now() });
         } catch (err) {
           failed.set(ticket, err instanceof Error ? err.message : String(err));
         }
@@ -219,11 +247,21 @@ router.post("/push", async (req, res) => {
         const jira = await jiraTicket(ticket);
         fresh.add(ticket);
         if (dryRun) continue;
-        const parent = await findEpic(call, jira.sprint, jira.isBug);
-        const issue = await createIssue(call, { ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint });
+        let issue: string;
+        if (cfg.logQa) {
+          issue = (await qaTicket(call, cfg, qaEpic, me, ticket, jira.title)).key!;
+        } else {
+          const parent = await findEpic(call, jira.sprint, jira.isBug, jira.isBug ? cfg.bugsEpic : cfg.tasksEpic);
+          if (!parent) throw new Error(`no ${jira.isBug ? "Bugs" : "Tasks"} epic for ${jira.sprint || "its sprint"} yet`);
+          const skip = await notMine(call, qaEpic, ticket, me);
+          issue = await createIssue(call, {
+            ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint,
+            find: () => findIssue(call, ticket, me, [], async () => jira.sprint, skip),
+          });
+        }
         issues.set(ticket, issue);
-        known.set(ticket, { issue, at: Date.now() });
-        notes.push(`Created ${issue} for ${ticket}${parent ? "" : " (no sprint epic found)"}`);
+        known.set(`${mode} ${ticket}`, { issue, at: Date.now() });
+        notes.push(`Created ${issue} for ${ticket}`);
       } catch (err) {
         failed.set(ticket, `no issue, and one could not be created (${err instanceof Error ? err.message : err})`);
       }
@@ -257,7 +295,7 @@ router.post("/push", async (req, res) => {
     req.log.error(err);
     fail(res, err);
   } finally {
-    pushing = false;
+    writing.busy = false;
   }
 });
 

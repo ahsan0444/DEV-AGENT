@@ -1,0 +1,28 @@
+// The /api/sprint calls used by the Sprint screen, its settings and the QA check.
+export type Config = {
+  statusMap: Record<string, { to?: string; qa?: boolean }>;
+  tasksEpic: string; bugsEpic: string; qaEpic: string; qaOwner: string;
+  autoQa: boolean; logQa: boolean;
+};
+export type QaMade = { key: string; issue?: string; at: string };
+export type Sprint = { id: number; name: string; active: boolean };
+export type Ticket = { key: string; title: string; jiraStatus: { name: string }; points?: number; mine: boolean };
+export type Row = {
+  key: string; action: "create" | "update" | "none" | "cannot";
+  issue?: string; status?: string; points?: number; setStatus?: string; setPoints?: number; why?: string;
+};
+export type Options = {
+  spunStatuses: { name: string; category: string }[];
+  jiraStatuses: { name: string; category: string }[];
+  members: string[];
+  epics: { key: string; title: string }[];
+};
+
+export async function sprintApi<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST"): Promise<T> {
+  const res = await fetch(`/api/sprint/${path}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Request failed (${res.status})`);
+  return res.json();
+}

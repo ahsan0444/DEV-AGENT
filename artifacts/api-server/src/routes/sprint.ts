@@ -1,0 +1,187 @@
+// The Sprint screen: Jira tickets beside SpunMeter's, syncing, and QA's copies.
+import { Router, type Response } from "express";
+import { z } from "zod/v4";
+import { getCredential } from "../lib/credentials";
+import { jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
+import { sprintItem } from "../lib/sprint";
+import { configSchema, loadConfig, readSetting, writeSetting, writing, type SpunmeterConfig } from "../lib/sprint-config";
+import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../lib/sprint-sync";
+import { connect, findQaEpic, PROJECT, whoName, type Call } from "../lib/spunmeter";
+import { needsQa, parseStatuses } from "../lib/status";
+
+const router = Router();
+const CREATED = "spunmeterQaCreated";
+
+async function client(): Promise<Call> {
+  const token = await getCredential("spunmeter.apiToken", "SPUNMETER_API_TOKEN");
+  if (!token) throw new Error("SpunMeter credentials not configured");
+  return connect(token);
+}
+
+const project = (call: Call) =>
+  call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false });
+
+async function context(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
+  const [{ statuses }, me, qaEpic] = await Promise.all([project(call), whoName(call), cfg.qaEpic || findQaEpic(call)]);
+  const parsed = parseStatuses(statuses);
+  // Guessing without them could reopen or close tickets.
+  if (!parsed.length) throw new Error("Could not read SpunMeter's statuses");
+  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
+}
+
+// One screen asks in batches, so the Jira list is kept for a minute.
+const cache = new Map<number, { at: number; tickets: Ticket[] }>();
+async function ticketsOf(sprint: number, fresh = false): Promise<Ticket[]> {
+  const hit = cache.get(sprint);
+  if (!fresh && hit && Date.now() - hit.at < 60_000) return hit.tickets;
+  // General work has its own item per sprint, which is the TL's to create.
+  const tickets = (await jiraSprintTickets(sprint)).filter(t => !sprintItem(t.key));
+  cache.set(sprint, { at: Date.now(), tickets });
+  return tickets;
+}
+
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const fail = (res: Response, err: unknown) => res.status(500).json({ error: message(err) });
+
+router.get("/config", async (req, res) => {
+  try {
+    res.json({ config: await loadConfig(), created: JSON.parse((await readSetting(CREATED)) ?? "[]") });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
+router.put("/config", async (req, res) => {
+  const parsed = configSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  await writeSetting("spunmeterConfig", JSON.stringify(parsed.data));
+  res.json({ config: parsed.data });
+});
+
+/** What the pickers offer, read live from both sides. */
+router.get("/options", async (req, res) => {
+  try {
+    const call = await client();
+    const [info, epics, jira] = await Promise.all([
+      project(call),
+      call<{ epics: { key: string; title: string }[] }>("list_epics", { project: PROJECT }),
+      jiraStatuses(),
+    ]);
+    res.json({
+      spunStatuses: parseStatuses(info.statuses),
+      members: info.members.map(m => m.replace(/ \(lead\)$/, "")),
+      epics: epics.epics.map(({ key, title }) => ({ key, title })),
+      jiraStatuses: jira,
+    });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
+router.get("/sprints", async (req, res) => {
+  try {
+    res.json({ sprints: await jiraSprints() });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
+router.get("/tickets", async (req, res) => {
+  const sprint = Number(req.query.sprint);
+  if (!Number.isInteger(sprint) || sprint <= 0) return res.status(400).json({ error: "Invalid sprint" });
+  try {
+    res.json({ tickets: await ticketsOf(sprint, true) });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
+const batch = z.object({ sprint: z.number().int().positive(), keys: z.array(z.string()).min(1).max(20) });
+
+/** Looks at, or syncs, a few tickets; each answers for itself. */
+async function each(call: Call, ctx: Ctx, tickets: Ticket[], run: typeof apply) {
+  const rows = [];
+  for (let i = 0; i < tickets.length; i += run === apply ? 1 : 5) {
+    rows.push(...await Promise.all(tickets.slice(i, i + (run === apply ? 1 : 5)).map(t =>
+      run(call, ctx, t).catch(err => ({ key: t.key, action: "cannot" as const, why: message(err) })))));
+  }
+  return rows;
+}
+
+router.post("/inspect", async (req, res) => {
+  const parsed = batch.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  try {
+    const call = await client();
+    const ctx = await context(call, await loadConfig());
+    const tickets = (await ticketsOf(parsed.data.sprint)).filter(t => parsed.data.keys.includes(t.key));
+    res.json({ rows: await each(call, ctx, tickets, inspect) });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  }
+});
+
+router.post("/sync", async (req, res) => {
+  const parsed = batch.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
+  writing.busy = true;
+  try {
+    const call = await client();
+    const ctx = await context(call, await loadConfig());
+    const tickets = (await ticketsOf(parsed.data.sprint)).filter(t => parsed.data.keys.includes(t.key));
+    res.json({ rows: await each(call, ctx, tickets, apply) });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  } finally {
+    writing.busy = false;
+  }
+});
+
+/** Makes the QA tickets the active sprint is missing. A dry run only names them. */
+router.post("/qa", async (req, res) => {
+  const parsed = z.object({ dryRun: z.boolean().default(false) }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+  const { dryRun } = parsed.data;
+  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
+  writing.busy = true;
+  try {
+    const cfg = await loadConfig();
+    // The automatic check does nothing until it is switched on.
+    if (!dryRun && !cfg.autoQa) return res.json({ created: [], errors: [] });
+    const sprint = (await jiraSprints()).find(s => s.active);
+    if (!sprint) throw new Error("Jira has no active sprint");
+    const due = (await ticketsOf(sprint.id, true)).filter(t => !t.isEpic && needsQa(t.jiraStatus.name, cfg.statusMap));
+    const call = await client();
+    const ctx = await context(call, cfg);
+    const created: { key: string; issue?: string; at: string }[] = [];
+    const errors: string[] = [];
+    for (const t of due) {
+      try {
+        const made = await ensureQa(call, ctx, t, dryRun);
+        if (made.created) created.push({ key: t.key, issue: made.key, at: new Date().toISOString() });
+      } catch (err) {
+        errors.push(`${t.key}: ${message(err)}`);
+        break; // Whatever failed will likely fail for the rest too.
+      }
+    }
+    if (!dryRun && created.length) {
+      const before = JSON.parse((await readSetting(CREATED)) ?? "[]");
+      await writeSetting(CREATED, JSON.stringify([...created, ...before].slice(0, 50)));
+    }
+    res.json({ created, errors });
+  } catch (err) {
+    req.log.error(err);
+    fail(res, err);
+  } finally {
+    writing.busy = false;
+  }
+});
+
+export default router;

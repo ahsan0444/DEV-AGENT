@@ -1,0 +1,151 @@
+// How SpunMeter is written: statuses, epics and QA tickets. Saved on its own.
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/hooks/use-toast";
+import { sprintApi, type Config, type Options, type QaMade } from "@/lib/sprint-api";
+
+const AUTO = "auto";
+const QA_DEFAULT = ["dev testing", "qa testing"];
+
+function Picker({ label, value, onChange, options, auto }: {
+  label: string; value: string; onChange: (v: string) => void;
+  options: { value: string; label: string }[]; auto?: string;
+}) {
+  // A saved choice stays visible even when the other side no longer lists it.
+  const missing = value && !options.some(o => o.value === value);
+  return (
+    <div className="grid grid-cols-[10rem_1fr] items-center gap-3">
+      <span className="text-xs text-foreground/80">{label}</span>
+      <Select value={value || AUTO} onValueChange={v => onChange(v === AUTO ? "" : v)}>
+        <SelectTrigger className="h-8 text-xs" aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          {auto && <SelectItem value={AUTO}>{auto}</SelectItem>}
+          {missing && <SelectItem value={value}>{value} (no longer there)</SelectItem>}
+          {options.map(o => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+export function SpunmeterSettings() {
+  const { toast } = useToast();
+  const saved = useQuery({ queryKey: ["sprint/config"], queryFn: () => sprintApi<{ config: Config; created: QaMade[] }>("config") });
+  const options = useQuery({ queryKey: ["sprint/options"], queryFn: () => sprintApi<Options>("options") });
+  const [config, setConfig] = useState<Config>();
+  const [preview, setPreview] = useState<string[]>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (saved.data) setConfig(saved.data.config); }, [saved.data]);
+
+  const error = (saved.error ?? options.error) as Error | null;
+  if (error) return <p role="alert" className="text-sm text-destructive">SpunMeter settings: {error.message}</p>;
+  if (!config || !options.data) return <Skeleton className="h-40 w-full rounded-lg" />;
+  const { spunStatuses, jiraStatuses, members, epics } = options.data;
+  const set = (change: Partial<Config>) => setConfig({ ...config, ...change });
+  const setStatus = (name: string, change: { to?: string; qa?: boolean }) =>
+    set({ statusMap: { ...config.statusMap, [name]: { ...config.statusMap[name], ...change } } });
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    try { await work(); } catch (e) {
+      toast({ title: "SpunMeter", description: (e as Error).message, variant: "destructive" });
+    } finally { setBusy(false); }
+  };
+  const save = (next: Config) => run(async () => {
+    await sprintApi("config", next, "PUT");
+    await saved.refetch();
+    toast({ title: "SpunMeter settings saved" });
+  });
+  // Turning it on shows what it would create before it creates anything.
+  const askAuto = (on: boolean) => {
+    setPreview(undefined);
+    if (!on) return set({ autoQa: false });
+    run(async () => {
+      await sprintApi("config", { ...config, autoQa: false }, "PUT");
+      const reply = await sprintApi<{ created: QaMade[]; errors: string[] }>("qa", { dryRun: true });
+      if (reply.errors.length) throw new Error(reply.errors[0]);
+      setPreview(reply.created.map(c => c.key));
+    });
+  };
+
+  const epicOptions = epics.map(e => ({ value: e.key, label: `${e.title} (${e.key})` }));
+  const writable = spunStatuses.filter(s => s.category !== "done").map(s => ({ value: s.name, label: s.name }));
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-sm font-semibold text-foreground">SpunMeter</CardTitle>
+        <CardDescription className="text-xs">How tickets are filed, their status, and QA's copies.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">Epics for new tickets</h4>
+          <Picker label="Tasks epic" value={config.tasksEpic} onChange={v => set({ tasksEpic: v })} options={epicOptions} auto="Automatic: the sprint's Tasks epic" />
+          <Picker label="Bugs epic" value={config.bugsEpic} onChange={v => set({ bugsEpic: v })} options={epicOptions} auto="Automatic: the sprint's Bugs epic" />
+          <Picker label="QA epic" value={config.qaEpic} onChange={v => set({ qaEpic: v })} options={epicOptions} auto="Automatic: QA Testing" />
+        </section>
+
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">Statuses</h4>
+          <p className="text-[11px] text-muted-foreground">
+            Automatic uses the SpunMeter status of the same name, else the first of the same kind. Done is never set.
+          </p>
+          {jiraStatuses.filter(s => s.category !== "done").map(s => {
+            const qa = config.statusMap[s.name]?.qa ?? QA_DEFAULT.includes(s.name.toLowerCase());
+            return (
+              <div key={s.name} className="flex items-center gap-3">
+                <div className="flex-1">
+                  <Picker label={s.name} value={config.statusMap[s.name]?.to ?? ""} onChange={v => setStatus(s.name, { to: v || undefined })} options={writable} auto="Automatic" />
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <Checkbox checked={qa} onCheckedChange={v => setStatus(s.name, { qa: v === true })} />
+                  QA ticket
+                </label>
+              </div>
+            );
+          })}
+        </section>
+
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">QA</h4>
+          <Picker label="QA tickets assigned to" value={config.qaOwner} onChange={v => set({ qaOwner: v })} options={members.map(m => ({ value: m, label: m }))} />
+          <div className="flex items-center gap-2">
+            <Switch id="auto-qa" checked={config.autoQa} disabled={busy} onCheckedChange={askAuto} />
+            <Label htmlFor="auto-qa" className="text-xs">Create QA tickets automatically while the app is open (one person on the team)</Label>
+          </div>
+          {preview && (
+            <div className="rounded-lg border border-border p-3 space-y-2">
+              <p className="text-xs">
+                {preview.length ? `Turning this on creates ${preview.length} QA tickets now: ${preview.join(", ")}` : "No QA tickets are missing right now."}
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" disabled={busy} onClick={() => { setPreview(undefined); save({ ...config, autoQa: true }); }}>Turn on</Button>
+                <Button size="sm" variant="outline" onClick={() => setPreview(undefined)}>Cancel</Button>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <Switch id="log-qa" checked={config.logQa} onCheckedChange={v => set({ logQa: v })} />
+            <Label htmlFor="log-qa" className="text-xs">I log QA time (my entries go on QA's tickets)</Label>
+          </div>
+          {!!saved.data?.created.length && (
+            <p className="text-[11px] text-muted-foreground">
+              Created recently: {saved.data.created.slice(0, 10).map(c => `${c.key} (${c.issue})`).join(", ")}
+            </p>
+          )}
+        </section>
+
+        <div className="flex justify-end">
+          <Button disabled={busy} onClick={() => save(config)}>Save SpunMeter settings</Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

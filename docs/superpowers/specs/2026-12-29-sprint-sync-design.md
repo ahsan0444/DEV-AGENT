@@ -1,6 +1,6 @@
 # Sprint sync, QA tickets and SpunMeter epics
 
-Date: 2026-12-29. Status: awaiting approval.
+Date: 2026-12-29. Status: approved.
 
 ## Intent
 
@@ -16,7 +16,7 @@ their own copy.
 2. QA copies under the `QA Testing` epic, created automatically when a Jira
    ticket reaches `Dev testing`.
 3. QA people can log time on the QA copy through the app.
-4. SpunMeter epics selectable in Settings.
+4. The epics new tickets go under are selectable in Settings.
 
 ## Non-goals
 
@@ -128,13 +128,12 @@ A "SpunMeter" section:
 
 - Status mapping: one row per Jira status, with its SpunMeter status (default
   "automatic") and a "needs QA ticket" box. Both lists are read live.
-- QA epic: picker, default `QA Testing`.
+- Epics: three pickers, **Tasks epic**, **Bugs epic** and **QA epic**. Each
+  defaults to automatic: the ticket's sprint epic by number, and `QA Testing`.
+  A picked epic is used instead, for sync and push alike.
 - QA owner: picker of project members, default Hamed Farouk.
 - Automatic QA tickets: on or off.
 - I log QA time: on or off.
-- Standing epics: pick epics such as `Miscellaneous Activities`. A ticket found
-  there takes time whatever its status. Sprint epics stay automatic and are
-  shown for reference.
 
 ## Constraints
 
