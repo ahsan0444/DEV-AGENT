@@ -16,7 +16,7 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
   let id = 0;
   const send = async (method: string, params: unknown, notify = false) => {
     const mine = notify ? undefined : ++id;
-    const res = await fetch(endpoint(), {
+    const ask = () => fetch(endpoint(), {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -27,6 +27,14 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
       body: JSON.stringify({ jsonrpc: "2.0", method, params, ...(notify ? {} : { id: mine }) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    // Turned away for asking too often: nothing was done, so asking again is safe, writes too.
+    let res = await ask();
+    for (let attempt = 1; res.status === 429 && attempt <= 4; attempt++) {
+      const after = Number(res.headers.get("retry-after") ?? NaN);
+      await new Promise(done => setTimeout(done, Math.min(Number.isFinite(after) ? after : 2 ** attempt, 20) * 1000));
+      res = await ask();
+    }
+    if (res.status === 429) throw new Error("SpunMeter is busy (too many requests); try again in a minute");
     if (res.status === 401) throw new Error("SpunMeter rejected the token");
     if (!res.ok) throw new Error(`SpunMeter answered ${res.status}`);
     session = res.headers.get("mcp-session-id") ?? session;
@@ -60,7 +68,8 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
   return async (tool, args = {}) => {
     const result = await post("tools/call", { name: tool, arguments: args });
     const text: string = result.content?.find((c: any) => c.type === "text")?.text ?? "";
-    if (result.isError) throw new Error(text || `SpunMeter could not run ${tool}`);
+    // SpunMeter understood and said no: nothing is wrong with the connection.
+    if (result.isError) throw Object.assign(new Error(text || `SpunMeter could not run ${tool}`), { name: "ToolError" });
     try { return JSON.parse(text); } catch { return text as any; }
   };
 }
@@ -108,17 +117,71 @@ async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>
   return !!had && !!now && Number(had) < Number(now);
 }
 
-/** `sprintOf` names the ticket's Jira sprint; without it any issue will do. `skip` holds keys never to pick. */
+/**
+ * `sprintOf` names the ticket's Jira sprint; without it any issue will do. `skip`
+ * holds keys never to pick. With `epics`, only issues under them count, and an
+ * earlier epic in the list beats a later one.
+ */
 export async function findIssue(
-  call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>, skip = new Set<string>(),
+  call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>,
+  skip = new Set<string>(), epics?: string[],
 ) {
-  const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
-  let left = (reply.issues ?? []).filter(i => !skip.has(i.key));
-  for (;;) {
-    const key = pickIssue(ticket, left, me, recent);
-    if (!key || !sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf))) return key;
-    left = left.filter(i => i.key !== key);
+  if (epics && !epics.length) return;
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    ...(epics ? { query: `parent IN (${epics.join(", ")}) AND text ~ ${JSON.stringify(ticket)}` } : { text: ticket }),
+    status: "any", limit: 100,
+  });
+  const found = (reply.issues ?? []).filter(i => !skip.has(i.key));
+  let groups = [found];
+  if (epics && found.length > 1) {
+    const ranked = await Promise.all(found.map(async issue => {
+      const { parent = "" } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
+      return { issue, rank: epics.indexOf(parent.split(" ")[0]) };
+    }));
+    groups = epics.map((_, n) => ranked.filter(r => r.rank === n).map(r => r.issue));
   }
+  const first = async (lists: Issue[][]) => {
+    for (let left of lists) {
+      for (;;) {
+        const key = pickIssue(ticket, left, me, recent);
+        if (!key) break;
+        if (!sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf))) return key;
+        left = left.filter(i => i.key !== key);
+      }
+    }
+  };
+  const inScope = await first(groups);
+  return inScope ?? (epics ? first([await loose(call, ticket, skip)]) : undefined);
+}
+
+/** A ticket's issues that sit under no epic at all: looked at last, so they aren't made twice. */
+async function loose(call: Call, ticket: string, skip: Set<string>) {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
+  const found: Issue[] = [];
+  for (const issue of reply.issues ?? []) {
+    if (!issue.key.startsWith(`${PROJECT}-`) || skip.has(issue.key) || !mentions(issue.title, ticket)) continue;
+    const { parent } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
+    if (!parent) found.push(issue);
+  }
+  return found;
+}
+
+/**
+ * Where a ticket's time and status may go, in the order to look: the chosen
+ * Tasks and Bugs epics, the last three sprints' epics newest first, then the
+ * epics picked in Settings. Nowhere else.
+ */
+export async function searchScope(call: Call, chosen: { tasksEpic?: string; bugsEpic?: string; searchEpics?: string[] }) {
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    query: `project = ${PROJECT} AND type = Epic AND text ~ "Sprint" ORDER BY created DESC`, status: "any", limit: 100,
+  });
+  const numbered = (reply.issues ?? [])
+    .map(e => ({ key: e.key, title: e.title, n: Number(e.title.match(/^s(\d+) Sprint (?:Tasks|Bugs)/i)?.[1] ?? 0) }))
+    .filter(e => e.n);
+  const newest = Math.max(0, ...numbered.map(e => e.n));
+  const recent = numbered.filter(e => e.n > newest - 3).sort((a, b) => b.n - a.n || b.title.localeCompare(a.title));
+  return [...new Set([chosen.tasksEpic, chosen.bugsEpic, ...recent.map(e => e.key), ...(chosen.searchEpics ?? [])])]
+    .filter((key): key is string => !!key);
 }
 
 /**

@@ -10,6 +10,7 @@ export type Ticket = {
 export type Ctx = {
   statuses: Status[]; map: StatusMap; me: string;
   tasksEpic?: string; bugsEpic?: string; qaEpic?: string; qaOwner: string;
+  scope?: string[];
 };
 export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
@@ -18,8 +19,9 @@ export type Row = {
 };
 
 /** Issues the dev ticket must never be mistaken for: QA's copies that aren't yours. */
-export async function notMine(call: Call, qaEpic: string | undefined, ticket: string, me: string) {
-  const copies = qaEpic ? await qaCopies(call, qaEpic, ticket) : [];
+export async function notMine(call: Call, qaEpic: string | undefined, ticket: string, me: string, scope?: string[]) {
+  // A search that never reaches the QA epic has nothing to skip.
+  const copies = qaEpic && (!scope || scope.includes(qaEpic)) ? await qaCopies(call, qaEpic, ticket) : [];
   return new Set(copies.filter(c => c.assignee !== me).map(c => c.key));
 }
 
@@ -44,12 +46,15 @@ type Plan = Row & { parent?: string };
 
 export async function inspect(call: Call, ctx: Ctx, t: Ticket): Promise<Plan> {
   if (t.isEpic) return { key: t.key, action: "none", why: "a Jira epic" };
-  const skip = await notMine(call, ctx.qaEpic, t.key, ctx.me);
-  const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip);
+  const skip = await notMine(call, ctx.qaEpic, t.key, ctx.me, ctx.scope);
+  const issue = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, ctx.scope);
   if (issue) return changes(call, ctx, t, issue);
   if (t.jiraStatus.category === "done") return { key: t.key, action: "none", why: "done in Jira, never tracked" };
   const parent = await findEpic(call, t.sprint, t.isBug, t.isBug ? ctx.bugsEpic : ctx.tasksEpic);
   if (!parent) return { key: t.key, action: "cannot", why: `no ${t.isBug ? "Bugs" : "Tasks"} epic for ${t.sprint || "its sprint"}` };
+  // The search covers recent sprints only; an older sprint's own epic is checked too.
+  const there = await findIssue(call, t.key, ctx.me, [], async () => t.sprint, skip, [parent]);
+  if (there) return changes(call, ctx, t, there);
   const first = ctx.statuses.find(s => s.category === "todo");
   return {
     key: t.key, action: "create", parent,
@@ -64,7 +69,8 @@ export async function apply(call: Call, ctx: Ctx, t: Ticket): Promise<Row> {
   if (row.action === "create") {
     const issue = await createIssue(call, {
       ticket: t.key, title: t.title, type: t.isBug ? "Bug" : "Task", parent: row.parent, mine: t.mine, sprint: t.sprint,
-      find: async () => findIssue(call, t.key, ctx.me, [], async () => t.sprint, await notMine(call, ctx.qaEpic, t.key, ctx.me)),
+      find: async () => findIssue(call, t.key, ctx.me, [], async () => t.sprint,
+        await notMine(call, ctx.qaEpic, t.key, ctx.me, ctx.scope), ctx.scope && [row.parent!, ...ctx.scope]),
     });
     created = true;
     row = await changes(call, ctx, t, issue);

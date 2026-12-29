@@ -16,9 +16,10 @@ function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
   const call = (async (tool: string, args: any) => {
     if (tool === "search_issues") {
       if (/type = Epic/.test(args.query ?? "")) return { issues: epics };
-      const parent = /parent = (\S+)/.exec(args.query ?? "")?.[1];
+      const parents = /parent IN \(([^)]*)\)/.exec(args.query ?? "")?.[1].split(", ")
+        ?? /parent = (\S+)/.exec(args.query ?? "")?.slice(1);
       const text = args.text ?? JSON.parse(/text ~ (".*")/.exec(args.query)![1]);
-      return { issues: issues.filter(i => (!parent || i.parent === parent) && i.title.includes(text)) };
+      return { issues: issues.filter(i => (!parents || parents.includes(i.parent)) && i.title.includes(text)) };
     }
     const found = issues.find(i => i.key === args.key);
     if (tool === "get_issue") {
@@ -92,4 +93,10 @@ test("makes one QA ticket, for the owner, under the QA epic", async () => {
 test("a timed-out QA creation never passes off the dev ticket", async () => {
   const { call } = spunmeter([{ key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "To Do" }], { slowCreate: true });
   await assert.rejects(ensureQa(call, ctx, ticket(), false), /slow/);
+});
+
+test("a ticket older than the search reaches is found in its own epic, not made again", async () => {
+  const { call, writes } = spunmeter([{ key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "In Progress", storyPoints: 3 }]);
+  const row = await apply(call, { ...ctx, scope: ["OA-99"] }, ticket());
+  assert.deepEqual([row.issue, row.action, writes.length], ["OA-10", "none", 0]);
 });

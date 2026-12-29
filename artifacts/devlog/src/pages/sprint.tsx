@@ -1,5 +1,5 @@
 // A sprint's Jira tickets beside SpunMeter's. The table is the preview; Sync writes it.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Layout } from "@/components/layout";
 import { Button } from "@/components/ui/button";
@@ -42,14 +42,17 @@ export default function SprintPage() {
 
   const shown = useMemo(() => (tickets.data?.tickets ?? []).filter(t => !mineOnly || t.mine), [tickets.data, mineOnly]);
 
-  useEffect(() => { setRows({}); setError(""); }, [sprint, tickets.dataUpdatedAt]);
-
   // Asked in small batches, so the table fills as answers arrive.
+  // What has been answered belongs to one fetch of one sprint's tickets.
+  const fetched = `${sprint} ${tickets.dataUpdatedAt} ${round}`;
+  const answered = useRef("");
   useEffect(() => {
     if (!sprint || syncing) return;
+    const fresh = answered.current !== fetched;
+    if (fresh) { answered.current = fetched; setRows({}); setError(""); }
     let stale = false;
     (async () => {
-      for (const keys of chunks(shown.filter(t => !rows[t.key]).map(t => t.key), 10)) {
+      for (const keys of chunks(shown.filter(t => fresh || !rows[t.key]).map(t => t.key), 10)) {
         try {
           const reply = await sprintApi<{ rows: Row[] }>("inspect", { sprint, keys });
           if (stale) return;
@@ -63,7 +66,7 @@ export default function SprintPage() {
     return () => { stale = true; };
     // `rows` is left out on purpose: each arriving batch would restart the loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sprint, shown, syncing, round]);
+  }, [fetched, shown, syncing]);
 
   const count = (action: Row["action"]) => shown.filter(t => rows[t.key]?.action === action).length;
   const creates = count("create");
@@ -82,7 +85,7 @@ export default function SprintPage() {
           // What was just written now reads as done.
           ...(x.action === "cannot" ? {} : {
             action: "none" as const, status: x.setStatus ?? x.status, points: x.setPoints ?? x.points,
-            why: x.action === "none" ? x.why : "Synced",
+            why: x.why ?? (x.action === "none" ? undefined : "Synced"),
           }),
         }])) }));
       }
@@ -113,7 +116,7 @@ export default function SprintPage() {
               <Label htmlFor="mine">Mine only</Label>
             </div>
             <div className="ml-auto flex gap-2">
-              <Button variant="outline" disabled={syncing || tickets.isFetching} onClick={() => { setRows({}); setError(""); setRound(n => n + 1); tickets.refetch(); }}>
+              <Button variant="outline" disabled={syncing || tickets.isFetching} onClick={() => { setRound(n => n + 1); tickets.refetch(); }}>
                 Refresh
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>

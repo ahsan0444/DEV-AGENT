@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, createIssue, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, searchScope, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -197,4 +197,60 @@ test("finds the TL's sprint management issue, and creates nothing", async () => 
   assert.equal(await findManagementIssue(call, 208), undefined);
   assert.ok(seen.every(t => t === "search_issues"));
   assert.equal(remoteRow({ id: "a", date: "2026-12-09", minutes: 30, issue: "OA-99 https://x/browse/OMG-6874 - Sprint management" }).ticketId, "OMGXI-6874");
+});
+
+test("looks only in the chosen epics, top one first", async () => {
+  const queries: string[] = [];
+  const issues = [{ key: "OA-1", title, assignee: "Me", updated: "2026-12-28" }, { key: "OA-2", title, updated: "2026-01-01" }];
+  const parents: Record<string, string> = { "OA-1": "OA-60 Misc", "OA-2": "OA-70 s207 Sprint Tasks" };
+  const call = (async (tool: string, args: any) => {
+    if (tool === "get_issue") return { parent: parents[args.key] };
+    queries.push(args.query ?? args.text);
+    return { issues };
+  }) as any;
+  assert.equal(await findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, ["OA-70", "OA-60"]), "OA-2");
+  assert.deepEqual(queries, ['parent IN (OA-70, OA-60) AND text ~ "OMGXI-10952"']);
+  assert.equal(await findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, []), undefined);
+  assert.equal(queries.length, 1); // an empty list searches nothing, never everything
+});
+
+test("automatic scope is the last three sprints, then the picked epics", async () => {
+  const call = (async () => ({
+    issues: [204, 205, 206, 207].flatMap(n => [{ key: `OA-T${n}`, title: `s${n} Sprint Tasks` }, { key: `OA-B${n}`, title: `s${n} Sprint Bugs` }]),
+  })) as any;
+  assert.deepEqual(await searchScope(call, { searchEpics: ["OA-60"] }),
+    ["OA-T207", "OA-B207", "OA-T206", "OA-B206", "OA-T205", "OA-B205", "OA-60"]);
+  assert.equal((await searchScope(call, { tasksEpic: "OA-9", searchEpics: [] }))[0], "OA-9");
+});
+
+test("waits and asks again when SpunMeter is busy", async () => {
+  let hits = 0;
+  const server = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const msg = JSON.parse(body);
+    if (msg.id === undefined) return res.writeHead(202).end();
+    if (msg.method === "tools/call" && ++hits === 1) return res.writeHead(429, { "retry-after": "0" }).end();
+    res.writeHead(200, { "content-type": "application/json" })
+      .end(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "1" }] } }));
+  });
+  await new Promise<void>(done => server.listen(0, done));
+  process.env.SPUNMETER_URL = `http://127.0.0.1:${(server.address() as any).port}`;
+  try {
+    assert.equal(await (await connect("t"))("log_time"), 1);
+    assert.equal(hits, 2);
+  } finally {
+    server.close();
+  }
+});
+
+test("an issue in no epic still counts, one in another epic never does", async () => {
+  const issues = [{ key: "OA-1", title, updated: "2026-12-28" }, { key: "OA-2", title, updated: "2026-01-01" }, { key: "JW-3", title }];
+  const parents: Record<string, string | undefined> = { "OA-1": "OA-60 Other", "OA-2": undefined };
+  const call = (async (tool: string, args: any) =>
+    tool === "get_issue" ? { parent: parents[args.key] } : { issues: args.query ? [] : issues }) as any;
+  const find = () => findIssue(call, "OMGXI-10952", "Me", [], undefined, undefined, ["OA-70"]);
+  assert.equal(await find(), "OA-2");
+  parents["OA-2"] = "OA-60 Other";
+  assert.equal(await find(), undefined);
 });

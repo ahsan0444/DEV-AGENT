@@ -4,9 +4,9 @@ import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
 import { jiraSprints, jiraSprintTickets, jiraStatuses } from "../lib/jira";
 import { sprintItem } from "../lib/sprint";
-import { configSchema, loadConfig, readSetting, writeSetting, writing, type SpunmeterConfig } from "../lib/sprint-config";
+import { configSchema, loadConfig, readSetting, writeSetting, turn, type SpunmeterConfig } from "../lib/sprint-config";
 import { apply, ensureQa, inspect, type Ctx, type Ticket } from "../lib/sprint-sync";
-import { connect, findQaEpic, PROJECT, whoName, type Call } from "../lib/spunmeter";
+import { connect, findQaEpic, PROJECT, searchScope, whoName, type Call } from "../lib/spunmeter";
 import { needsQa, parseStatuses } from "../lib/status";
 
 const router = Router();
@@ -22,11 +22,13 @@ const project = (call: Call) =>
   call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false });
 
 async function context(call: Call, cfg: SpunmeterConfig): Promise<Ctx> {
-  const [{ statuses }, me, qaEpic] = await Promise.all([project(call), whoName(call), cfg.qaEpic || findQaEpic(call)]);
+  const [{ statuses }, me, qaEpic, scope] = await Promise.all([
+    project(call), whoName(call), cfg.qaEpic || findQaEpic(call), searchScope(call, cfg),
+  ]);
   const parsed = parseStatuses(statuses);
   // Guessing without them could reopen or close tickets.
   if (!parsed.length) throw new Error("Could not read SpunMeter's statuses");
-  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
+  return { statuses: parsed, map: cfg.statusMap, me, qaEpic, qaOwner: cfg.qaOwner, scope, tasksEpic: cfg.tasksEpic, bugsEpic: cfg.bugsEpic };
 }
 
 // One screen asks in batches, so the Jira list is kept for a minute.
@@ -129,8 +131,7 @@ router.post("/inspect", async (req, res) => {
 router.post("/sync", async (req, res) => {
   const parsed = batch.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
-  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
-  writing.busy = true;
+  const done = await turn();
   try {
     const call = await client();
     const ctx = await context(call, await loadConfig());
@@ -140,19 +141,19 @@ router.post("/sync", async (req, res) => {
     req.log.error(err);
     fail(res, err);
   } finally {
-    writing.busy = false;
+    done();
   }
 });
 
 /** Makes the QA tickets the active sprint is missing. A dry run only names them. */
 router.post("/qa", async (req, res) => {
-  const parsed = z.object({ dryRun: z.boolean().default(false) }).safeParse(req.body ?? {});
+  // A dry run may try choices that aren't saved yet.
+  const parsed = z.object({ dryRun: z.boolean().default(false), config: configSchema.optional() }).safeParse(req.body ?? {});
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
   const { dryRun } = parsed.data;
-  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
-  writing.busy = true;
+  const done = dryRun ? () => {} : await turn();
   try {
-    const cfg = await loadConfig();
+    const cfg = (dryRun && parsed.data.config) || await loadConfig();
     // The automatic check does nothing until it is switched on.
     if (!dryRun && !cfg.autoQa) return res.json({ created: [], errors: [] });
     const sprint = (await jiraSprints()).find(s => s.active);
@@ -168,7 +169,8 @@ router.post("/qa", async (req, res) => {
         if (made.created) created.push({ key: t.key, issue: made.key, at: new Date().toISOString() });
       } catch (err) {
         errors.push(`${t.key}: ${message(err)}`);
-        break; // Whatever failed will likely fail for the rest too.
+        // One ticket's refusal is its own; a connection in trouble will fail them all.
+        if (/too many|rejected the token|in time|answered 5/.test(message(err))) break;
       }
     }
     if (!dryRun && created.length) {
@@ -180,7 +182,7 @@ router.post("/qa", async (req, res) => {
     req.log.error(err);
     fail(res, err);
   } finally {
-    writing.busy = false;
+    done();
   }
 });
 

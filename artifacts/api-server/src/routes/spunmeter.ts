@@ -8,10 +8,10 @@ import { getCredential } from "../lib/credentials";
 import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
-import { loadConfig, writing, type SpunmeterConfig } from "../lib/sprint-config";
+import { loadConfig, turn, type SpunmeterConfig } from "../lib/sprint-config";
 import { ensureQa, notMine } from "../lib/sprint-sync";
 import {
-  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, findQaEpic, qaCopies, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, findQaEpic, qaCopies, searchScope, pickIssue, PROJECT, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
 
 const router = Router();
@@ -35,9 +35,9 @@ async function client(): Promise<Call> {
 /**
  * Carries an edit or delete of a sent entry over to SpunMeter. There is no
  * update call, so an edit removes the old time entry and logs a new one.
- * Returns the ref the local row should keep.
+ * Returns the ref the local row should keep; `failed` means nothing changed there.
  */
-export async function resync(before: Row, after: Row | null): Promise<{ ref: string | null; warning?: string }> {
+export async function resync(before: Row, after: Row | null): Promise<{ ref: string | null; warning?: string; failed?: boolean }> {
   const same = !!after && before.date === after.date && before.ticketId === after.ticketId &&
     before.description === after.description && minutesOf(before.durationHours) === minutesOf(after.durationHours);
   const ref = before.spunmeterRef;
@@ -49,30 +49,39 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
       : { ref: null };
   }
   let call: Call;
+  let issue: string | undefined;
   try {
     call = await client();
+    // Where the new entry goes is settled first, so the old one is never removed with nowhere to go.
+    if (after) issue = await targetIssue(call, before, after);
     await removeEntry(call, ref);
   } catch (err) {
-    return { ref, warning: `SpunMeter was not updated: ${err instanceof Error ? err.message : err}` };
+    return { ref, failed: true, warning: `SpunMeter was not updated: ${err instanceof Error ? err.message : err}` };
   }
   if (!after) return { ref: null };
   try {
-    const item = sprintItem(after.ticketId);
-    let issue: string | undefined;
-    if (item) {
-      issue = await managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date), item);
-    } else {
-      const [cfg, me] = await Promise.all([loadConfig(), whoName(call)]);
-      const qaEpic = cfg.qaEpic || await findQaEpic(call);
-      issue = await issueFor(call, cfg, qaEpic, after.ticketId, me, []);
-      if (!issue && cfg.logQa) issue = (await qaTicket(call, cfg, qaEpic, me, after.ticketId, (await jiraTicket(after.ticketId)).title)).key;
-    }
-    if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
-    const entry = { issue, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
+    const entry = { issue: issue!, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
     return { ref: await logEntry(call, entry, new Set()) };
   } catch (err) {
     return { ref: null, warning: `Removed from SpunMeter but not logged again (${err instanceof Error ? err.message : err}). Push it from Sync with SpunMeter.` };
   }
+}
+
+async function targetIssue(call: Call, before: Row, after: Row): Promise<string> {
+  const item = sprintItem(after.ticketId);
+  // The same ticket stays on the issue it is on, unless general work moved to another day.
+  if (before.ticketId === after.ticketId && (!item || before.date === after.date)) {
+    const { list = [] } = await call<{ list?: { id: string; issue?: string }[] }>("get_time_entries", { from: before.date, to: before.date, limit: 500 });
+    const current = list.find(e => e.id === before.spunmeterRef)?.issue?.split(" ")[0];
+    if (current) return current;
+  }
+  if (item) return managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date), item);
+  const [cfg, me] = await Promise.all([loadConfig(), whoName(call)]);
+  const qaEpic = cfg.qaEpic || await findQaEpic(call);
+  let issue = await issueFor(call, cfg, qaEpic, after.ticketId, me, [], await searchScope(call, cfg));
+  if (!issue && cfg.logQa) issue = (await qaTicket(call, cfg, qaEpic, me, after.ticketId, (await jiraTicket(after.ticketId)).title)).key;
+  if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}; push an entry for it first`);
+  return issue;
 }
 
 /**
@@ -80,14 +89,16 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
  * QA's copy: "I log QA time" picks the copy, otherwise it is never picked.
  */
 async function issueFor(
-  call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, ticket: string, me: string, recent: string[],
+  call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, ticket: string, me: string, recent: string[], scope: string[],
 ) {
+  // Time logged on a SpunMeter key itself needs no looking up.
+  if (ticket.toUpperCase().startsWith(`${PROJECT}-`)) return ticket.toUpperCase();
   if (cfg.logQa) {
     if (!qaEpic) throw new Error("SpunMeter has no QA Testing epic; pick one in Settings");
     const copies = await qaCopies(call, qaEpic, ticket);
-    return (copies.find(c => c.assignee === me) ?? copies[0])?.key;
+    return pickIssue(ticket, copies, me, recent) ?? (copies.find(c => c.assignee === me) ?? copies[0])?.key;
   }
-  return findIssue(call, ticket, me, recent, () => jiraSprint(ticket), await notMine(call, qaEpic, ticket, me));
+  return findIssue(call, ticket, me, recent, () => jiraSprint(ticket), await notMine(call, qaEpic, ticket, me, scope), scope);
 }
 
 const qaTicket = (call: Call, cfg: SpunmeterConfig, qaEpic: string | undefined, me: string, ticket: string, title: string) =>
@@ -105,7 +116,10 @@ async function compare(call: Call, from: string, to: string) {
   const local: Row[] = await db.select().from(timeEntriesTable)
     .where(and(gte(timeEntriesTable.date, from), lte(timeEntriesTable.date, to)));
   const remote = await listEntries(call, from, to);
-  const rows = reconcile(local.map(l => ({ ...l, basecampSynced: l.spunmeterRef === MARKED })), remote);
+  // An entry we sent is matched to its own ticket, even if the issue's title names none.
+  const sentTickets = new Map(local.filter(l => isOurs(l.spunmeterRef)).map(l => [l.spunmeterRef!, l.ticketId]));
+  const rows = reconcile(local.map(l => ({ ...l, basecampSynced: l.spunmeterRef === MARKED })),
+    remote.map(r => ({ ...r, ticketId: sentTickets.get(r.id) ?? r.ticketId })));
   const refs = new Map(local.map(l => [l.id, l.spunmeterRef]));
   return { rows, remote, sent: (l: LocalRow) => !!refs.get(l.id) };
 }
@@ -189,8 +203,7 @@ router.post("/push", async (req, res) => {
     dryRun: z.boolean().default(false),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
-  if (writing.busy) return res.status(409).json({ error: "Another SpunMeter update is running" });
-  writing.busy = true;
+  const done = parsed.data.dryRun ? () => {} : await turn();
   try {
     const { ids, dryRun } = parsed.data;
     const wanted: Row[] = await db.select().from(timeEntriesTable).where(inArray(timeEntriesTable.id, ids));
@@ -209,7 +222,8 @@ router.post("/push", async (req, res) => {
 
     const cfg = await loadConfig();
     const qaEpic = cfg.qaEpic || await findQaEpic(call);
-    const mode = cfg.logQa ? "qa" : "dev";
+    const scope = await searchScope(call, cfg);
+    const mode = cfg.logQa ? "qa" : `dev ${scope.join()}`;
     const issues = new Map<string, string | undefined>();
     const failed = new Map<string, string>();
     const isGeneral = (e: LocalRow) => !!sprintItem(e.ticketId);
@@ -229,7 +243,7 @@ router.post("/push", async (req, res) => {
         const hit = known.get(`${mode} ${ticket}`);
         if (hit && Date.now() - hit.at < KEEP_MS) return void issues.set(ticket, hit.issue);
         try {
-          const issue = await issueFor(call, cfg, qaEpic, ticket, me, recent);
+          const issue = await issueFor(call, cfg, qaEpic, ticket, me, recent, scope);
           issues.set(ticket, issue);
           if (issue) known.set(`${mode} ${ticket}`, { issue, at: Date.now() });
         } catch (err) {
@@ -239,6 +253,7 @@ router.post("/push", async (req, res) => {
     }
     const plan: { entryId: number; date: string; ticketId: string; hours: number; issue: string; todo: "existing" | "new" }[] = [];
     const notes: string[] = [];
+    const created: string[] = [];
     // A ticket with no issue gets one. A preview only says which.
     const fresh = new Set<string>();
     for (const ticket of tickets) {
@@ -253,15 +268,16 @@ router.post("/push", async (req, res) => {
         } else {
           const parent = await findEpic(call, jira.sprint, jira.isBug, jira.isBug ? cfg.bugsEpic : cfg.tasksEpic);
           if (!parent) throw new Error(`no ${jira.isBug ? "Bugs" : "Tasks"} epic for ${jira.sprint || "its sprint"} yet`);
-          const skip = await notMine(call, qaEpic, ticket, me);
-          issue = await createIssue(call, {
-            ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint,
-            find: () => findIssue(call, ticket, me, [], async () => jira.sprint, skip),
+          const skip = await notMine(call, qaEpic, ticket, me, scope);
+          const find = () => findIssue(call, ticket, me, [], async () => jira.sprint, skip, [parent, ...scope]);
+          // The search covers recent sprints only; an older sprint's own epic is checked too.
+          issue = await find() ?? await createIssue(call, {
+            ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint, find,
           });
         }
         issues.set(ticket, issue);
         known.set(`${mode} ${ticket}`, { issue, at: Date.now() });
-        notes.push(`Created ${issue} for ${ticket}`);
+        created.push(`${issue} for ${ticket}`);
       } catch (err) {
         failed.set(ticket, `no issue, and one could not be created (${err instanceof Error ? err.message : err})`);
       }
@@ -283,6 +299,11 @@ router.post("/push", async (req, res) => {
         await db.update(timeEntriesTable).set({ spunmeterRef: ref }).where(eq(timeEntriesTable.id, e.id));
         pushed++;
       } catch (err) {
+        // A refusal is about this entry only.
+        if ((err as Error).name === "ToolError") {
+          notes.push(`${e.date} ${e.ticketId}: ${(err as Error).message}.`);
+          continue;
+        }
         // Stop here: if it did arrive, the next comparison shows it.
         notes.push(`${e.date} ${e.ticketId}: ${err instanceof Error ? err.message : err}. Stopped; refresh before retrying.`);
         stopped = true;
@@ -290,12 +311,12 @@ router.post("/push", async (req, res) => {
       }
     }
     for (const [ticket, why] of failed) notes.push(`${ticket} not sent: ${why}.`);
-    res.json({ pushed, plan, notes, stopped });
+    res.json({ pushed, plan, notes, created, stopped });
   } catch (err) {
     req.log.error(err);
     fail(res, err);
   } finally {
-    writing.busy = false;
+    done();
   }
 });
 

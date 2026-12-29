@@ -394,6 +394,11 @@ router.put("/:id", async (req, res) => {
     // unconditionally (even when the delete call fails) was what caused the duplicate:
     // the old entry stayed in Basecamp, but the app "forgot" about it and created a new
     // one on the next dispatch.
+    // SpunMeter first: if it can't be changed, nothing is, so the two never drift apart.
+    const spunmeter = await resync(existing[0], { ...existing[0], ...updates });
+    if (spunmeter.failed) return res.status(502).json({ error: spunmeter.warning });
+    updates.spunmeterRef = spunmeter.ref;
+
     let basecampCleared = false;
     let basecampCleanupFailed = false;
     if (existing[0].basecampSynced && existing[0].basecampTimeEntryId) {
@@ -424,9 +429,6 @@ router.put("/:id", async (req, res) => {
       updates.basecampSynced = false;
       updates.basecampTimeEntryId = null;
     }
-
-    const spunmeter = await resync(existing[0], { ...existing[0], ...updates });
-    updates.spunmeterRef = spunmeter.ref;
 
     const [row] = await db.update(timeEntriesTable).set(updates).where(eq(timeEntriesTable.id, id)).returning();
     res.json({
@@ -467,9 +469,11 @@ router.delete("/:id", async (req, res) => {
             { auth: { username: token, password: "X" } }
           );
         }
-      } catch {
-        // Don't block local delete if Basecamp delete fails (entry may have been
-        // manually removed from Basecamp already, or Basecamp API is down)
+      } catch (err: any) {
+        // Already gone is fine; anything else would leave hours there with no record here.
+        if (err?.response?.status !== 404) {
+          return res.status(502).json({ error: "Couldn't remove it from Basecamp; try again." });
+        }
       }
     }
 

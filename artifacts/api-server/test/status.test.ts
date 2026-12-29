@@ -36,3 +36,8 @@ test("which Jira statuses need a QA ticket is a setting with a default", () => {
   assert.equal(needsQa("UAT", { UAT: { qa: true } }), true);
   assert.equal(needsQa("Dev testing", { "Dev testing": { qa: false } }), false);
 });
+
+test("a longer pipeline is not rewound by a status it has no column for", () => {
+  assert.equal(targetStatus(jira("Code review"), pipeline, {}, pipeline[3]), undefined);
+  assert.equal(targetStatus(jira("Dev testing"), pipeline, {}, pipeline[1]), "Dev testing");
+});

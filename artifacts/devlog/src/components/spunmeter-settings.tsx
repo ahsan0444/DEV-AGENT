@@ -63,13 +63,20 @@ export function SpunmeterSettings() {
     await saved.refetch();
     toast({ title: "SpunMeter settings saved" });
   });
+  const turnOn = () => run(async () => {
+    await sprintApi("config", { ...config, autoQa: true }, "PUT");
+    const { created, errors } = await sprintApi<{ created: QaMade[]; errors: string[] }>("qa", {});
+    await saved.refetch();
+    toast(errors.length
+      ? { title: "Some QA tickets were not created", description: errors[0], variant: "destructive" }
+      : { title: "Automatic QA tickets on", description: `${created.length} created now` });
+  });
   // Turning it on shows what it would create before it creates anything.
   const askAuto = (on: boolean) => {
     setPreview(undefined);
     if (!on) return set({ autoQa: false });
     run(async () => {
-      await sprintApi("config", { ...config, autoQa: false }, "PUT");
-      const reply = await sprintApi<{ created: QaMade[]; errors: string[] }>("qa", { dryRun: true });
+      const reply = await sprintApi<{ created: QaMade[]; errors: string[] }>("qa", { dryRun: true, config });
       if (reply.errors.length) throw new Error(reply.errors[0]);
       setPreview(reply.created.map(c => c.key));
     });
@@ -90,6 +97,30 @@ export function SpunmeterSettings() {
           <Picker label="Tasks epic" value={config.tasksEpic} onChange={v => set({ tasksEpic: v })} options={epicOptions} auto="Automatic: the sprint's Tasks epic" />
           <Picker label="Bugs epic" value={config.bugsEpic} onChange={v => set({ bugsEpic: v })} options={epicOptions} auto="Automatic: the sprint's Bugs epic" />
           <Picker label="QA epic" value={config.qaEpic} onChange={v => set({ qaEpic: v })} options={epicOptions} auto="Automatic: QA Testing" />
+        </section>
+
+        <section className="space-y-2">
+          <h4 className="text-sm font-semibold">Where tickets are looked for</h4>
+          <p className="text-[11px] text-muted-foreground">
+            Top to bottom: the epics above, the last three sprints' epics, then the ones ticked here in the order you tick them. No other epic is searched.
+          </p>
+          <div className="max-h-48 overflow-y-auto rounded-lg border border-border p-2 space-y-1.5">
+            {[...config.searchEpics, ...epics.map(e => e.key).filter(k => !config.searchEpics.includes(k))].map(key => {
+              const at = config.searchEpics.indexOf(key);
+              const title = epics.find(e => e.key === key)?.title ?? "no longer there";
+              // Sprint epics are already searched while recent; QA's is never searched for your time.
+              if (at < 0 && (/^s\d+ Sprint /i.test(title) || title === "QA Testing")) return null;
+              return (
+                <label key={key} className="flex items-center gap-2 text-xs">
+                  <Checkbox checked={at >= 0} onCheckedChange={v => set({
+                    searchEpics: v === true ? [...config.searchEpics, key] : config.searchEpics.filter(k => k !== key),
+                  })} />
+                  <span>{title} ({key})</span>
+                  {at >= 0 && <span className="ml-auto text-muted-foreground tabular-nums">{at + 1}</span>}
+                </label>
+              );
+            })}
+          </div>
         </section>
 
         <section className="space-y-2">
@@ -126,7 +157,7 @@ export function SpunmeterSettings() {
                 {preview.length ? `Turning this on creates ${preview.length} QA tickets now: ${preview.join(", ")}` : "No QA tickets are missing right now."}
               </p>
               <div className="flex gap-2">
-                <Button size="sm" disabled={busy} onClick={() => { setPreview(undefined); save({ ...config, autoQa: true }); }}>Turn on</Button>
+                <Button size="sm" disabled={busy} onClick={() => { setPreview(undefined); turnOn(); }}>Turn on</Button>
                 <Button size="sm" variant="outline" onClick={() => setPreview(undefined)}>Cancel</Button>
               </div>
             </div>

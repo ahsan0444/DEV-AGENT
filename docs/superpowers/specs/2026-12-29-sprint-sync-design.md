@@ -122,6 +122,14 @@ A Jira key can now have a dev ticket and a QA ticket.
 - On: the QA epic ticket is chosen. If there is none, the push creates it,
   whatever the Jira status or sprint. General-work tickets behave as before.
 
+## Where tickets are looked for
+
+Time logging and sync search only these epics, top to bottom: the chosen Tasks
+and Bugs epics, the last three sprints' epics newest first, then epics ticked in
+Settings in the order ticked. The first match wins. A ticket in no epic at all is
+checked last. A ticket in any other epic counts as missing and is created in its sprint epic. With "I log QA time" on,
+only the QA epic is searched. Requests SpunMeter rejects with 429 are retried.
+
 ## Settings
 
 A "SpunMeter" section:

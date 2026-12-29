@@ -10,6 +10,7 @@ export const configSchema = z.object({
   tasksEpic: issueKey.default(""),
   bugsEpic: issueKey.default(""),
   qaEpic: issueKey.default(""),
+  searchEpics: z.array(z.string().regex(/^[A-Z]+-\d+$/)).max(30).default([]),
   qaOwner: z.string().trim().min(1).max(200).default("Hamed Farouk"),
   autoQa: z.boolean().default(false),
   logQa: z.boolean().default(false),
@@ -30,5 +31,12 @@ export async function loadConfig(): Promise<SpunmeterConfig> {
   return configSchema.safeParse(stored).data ?? configSchema.parse({});
 }
 
-/** One writer to SpunMeter at a time, so two actions never create the same ticket. */
-export const writing = { busy: false };
+let tail = Promise.resolve();
+/** One writer to SpunMeter at a time, in turn, so two actions never create the same ticket. */
+export async function turn(): Promise<() => void> {
+  let done!: () => void;
+  const before = tail;
+  tail = new Promise<void>(resolve => (done = resolve));
+  await before;
+  return done;
+}

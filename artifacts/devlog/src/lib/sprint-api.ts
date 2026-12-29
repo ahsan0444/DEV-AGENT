@@ -1,7 +1,7 @@
 // The /api/sprint calls used by the Sprint screen, its settings and the QA check.
 export type Config = {
   statusMap: Record<string, { to?: string; qa?: boolean }>;
-  tasksEpic: string; bugsEpic: string; qaEpic: string; qaOwner: string;
+  tasksEpic: string; bugsEpic: string; qaEpic: string; searchEpics: string[]; qaOwner: string;
   autoQa: boolean; logQa: boolean;
 };
 export type QaMade = { key: string; issue?: string; at: string };

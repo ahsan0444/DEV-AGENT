@@ -58,8 +58,9 @@ export function useEntriesHooks(date: string) {
       onSuccess: (saved) => {
         queryClient.invalidateQueries({ queryKey: getListEntriesQueryKey({ date }) });
         queryClient.invalidateQueries({ queryKey: ["/api/analytics"] });
-        toast(saved.spunmeterWarning
-          ? { title: "Saved here only", description: saved.spunmeterWarning, variant: "destructive" }
+        const warning = saved.spunmeterWarning ?? (saved as { basecampWarning?: string }).basecampWarning;
+        toast(warning
+          ? { title: "Saved here only", description: warning, variant: "destructive" }
           : { title: "Entry updated", description: "Changes saved." });
       },
       onError: (err: any) => {

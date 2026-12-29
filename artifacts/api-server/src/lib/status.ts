@@ -29,7 +29,10 @@ export function targetStatus(jira: Status, spun: Status[], map: StatusMap, curre
   if (jira.category === "done" || current?.category === "done") return;
   const open = spun.filter(s => s.category !== "done");
   const named = (name?: string) => (name ? open.find(s => plain(s.name) === plain(name)) : undefined);
-  const to = named(entry(map, jira.name)?.to) ?? named(jira.name) ?? open.find(s => s.category === jira.category);
+  const exact = named(entry(map, jira.name)?.to) ?? named(jira.name);
+  // Only guessing by category: a ticket already in it may be further along, so leave it.
+  if (!exact && current?.category === jira.category) return;
+  const to = exact ?? open.find(s => s.category === jira.category);
   if (!to || to.name === current?.name) return;
   if (current && ORDER.indexOf(to.category) < ORDER.indexOf(current.category)) return;
   return to.name;
