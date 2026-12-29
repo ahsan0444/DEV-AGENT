@@ -36,6 +36,7 @@ import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } fr
 import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
 import { emailHtml } from "../lib/email-html.js";
 import { rangeOf, reconcile } from "../lib/reconcile.js";
+import { realpath } from "node:fs/promises";
 import { claudeSignals, findGitRepos, gitSignals } from "../lib/evidence.js";
 
 const execFileAsync = promisify(execFile);
@@ -550,16 +551,18 @@ router.post("/draft-day", async (req, res) => {
   if (!roots.length) return res.status(503).json({ error: "Set a git repos folder in Settings first" });
 
   try {
+    // A path typed in another case still opens, but sessions record the real one.
+    const real = await Promise.all(roots.map(r => realpath(r).catch(() => r)));
     // Local midnight to local midnight.
     const [y, m, d] = date.split("-").map(Number);
     const dayStart = new Date(y, m - 1, d).getTime();
     const dayEnd = new Date(y, m - 1, d + 1).getTime();
 
-    const repos = (await Promise.all(roots.map(r => findGitRepos(r)))).flat();
+    const repos = (await Promise.all(real.map(r => findGitRepos(r)))).flat();
     const email = await execFileAsync("git", ["config", "--get", "user.email"]).then(r => r.stdout.trim()).catch(() => "");
     const [fromGit, fromClaude, existing] = await Promise.all([
       email ? gitSignals(repos, email, dayStart, dayEnd) : [],
-      claudeSignals(roots, dayStart, dayEnd),
+      claudeSignals(real, dayStart, dayEnd),
       db.select().from(timeEntriesTable).where(eq(timeEntriesTable.date, date)),
     ]);
     const attendance = parseAttendance(parsed.data.attendance);
