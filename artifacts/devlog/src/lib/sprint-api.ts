@@ -10,6 +10,8 @@ export type Sprint = { id: number; name: string; active: boolean };
 export type Ticket = { key: string; title: string; jiraStatus: { name: string }; points?: number; mine: boolean };
 export type Row = {
   key: string; action: "create" | "update" | "none" | "cannot";
+  /** The Jira values it was worked out from. */
+  from?: string;
   issue?: string; url?: string; status?: string; points?: number; setStatus?: string; setPoints?: number; why?: string;
 };
 export type Options = {

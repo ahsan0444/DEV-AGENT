@@ -225,7 +225,8 @@ export async function bulkLookup(
     inEpics: async (ticket, wanted) =>
       wanted.every(e => epics.includes(e)) && wanted.length === epics.length
         ? pick(filed, ticket, () => one.inEpics(ticket, wanted)) : one.inEpics(ticket, wanted),
-    unfiled: ticket => pick(loose, ticket, () => one.unfiled(ticket)),
+    // Only tickets searched for up front are in the pool; an empty answer for the others would mean nothing.
+    unfiled: ticket => (missing.includes(ticket) ? pick(loose, ticket, () => one.unfiled(ticket)) : one.unfiled(ticket)),
   };
 }
 

@@ -42,6 +42,9 @@ const Link = ({ href, children }: { href: string; children: React.ReactNode }) =
 
 const FRESH_MS = 5 * 60_000;
 
+/** A row answers for these Jira values only. */
+const from = (t: Ticket) => `${t.jiraStatus.name} ${t.points ?? ""}`;
+
 export default function SprintPage() {
   const sprints = useQuery({ queryKey: ["sprint/sprints"], staleTime: FRESH_MS, queryFn: () => sprintApi<{ sprints: Sprint[] }>("sprints") });
   const [chosen, setChosen] = useState<number>();
@@ -71,14 +74,16 @@ export default function SprintPage() {
     if (sprint === undefined || syncing) return;
     const fresh = answered.current !== fetched;
     const kept = seen.get(sprint);
-    const have = fresh ? (kept && Date.now() - kept.at < FRESH_MS ? kept.rows : {}) : rows;
+    // An old cache is dropped, so what is asked for now counts from now.
+    if (kept && Date.now() - kept.at >= FRESH_MS) seen.delete(sprint);
+    const have = fresh ? seen.get(sprint)?.rows ?? {} : rows;
     if (fresh) { answered.current = fetched; setRows(have); setError(""); }
     let stale = false;
     (async () => {
-      for (const keys of chunks(shown.filter(t => !have[t.key]).map(t => t.key), 25)) {
+      for (const keys of chunks(shown.filter(t => have[t.key]?.from !== from(t)).map(t => t.key), 25)) {
         try {
           const reply = await sprintApi<{ rows: Row[] }>("inspect", { sprint, keys });
-          const added = Object.fromEntries(reply.rows.map(x => [x.key, x]));
+          const added = Object.fromEntries(reply.rows.map(x => [x.key, { ...x, from: from(shown.find(t => t.key === x.key)!) }]));
           seen.set(sprint, { at: seen.get(sprint)?.at ?? Date.now(), rows: { ...seen.get(sprint)?.rows, ...added } });
           if (stale) return;
           setRows(r => ({ ...r, ...added }));
@@ -116,6 +121,7 @@ export default function SprintPage() {
         const reply = await sprintApi<{ rows: Row[]; error?: string }>("sync", { sprint, keys: batch });
         const written = Object.fromEntries(reply.rows.map(x => [x.key, {
           ...x,
+          from: from(shown.find(t => t.key === x.key)!),
           // What was just written now reads as done.
           ...(x.action === "cannot" ? {} : {
             action: "none" as const, status: x.setStatus ?? x.status, points: x.setPoints ?? x.points,

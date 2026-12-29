@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, createIssue, cmsPlace, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, searchScope, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, bulkLookup, cmsPlace, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, searchScope, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -296,4 +296,17 @@ test("a busy answer, sent as a tool error, is waited out", async () => {
   } finally {
     server.close();
   }
+});
+
+test("a bulk lookup still finds an unfiled issue beside a stale filed one", async () => {
+  const stale = { key: "OA-1", title, status: "Done" };
+  const unfiled = { key: "OA-9", title, status: "In Progress" };
+  const call = (async (tool: string, args: any) => {
+    if (tool === "get_issue") return args.key === "OA-1" ? { parent: "OA-70 s205 Sprint Tasks", statusCategory: "done" } : { statusCategory: "in_progress" };
+    if (/statusCategory = done/.test(args.query)) return { issues: [stale] };
+    return { issues: args.query.includes("parent IS EMPTY") ? [unfiled] : [stale] };
+  }) as any;
+  const lookup = await bulkLookup(call, ["OMGXI-10952"], ["OA-70"]);
+  const found = await findIssue(call, "OMGXI-10952", "Me", [], async () => "S207", new Set(), ["OA-70"], lookup);
+  assert.equal(found, "OA-9");
 });
