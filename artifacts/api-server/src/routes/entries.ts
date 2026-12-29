@@ -31,7 +31,7 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
-import { asJiraKey, isManagementItem, sprintAt, sprintConfig, sprintName } from "../lib/sprint.js";
+import { asJiraKey, isManagementItem, sprintAt, sprintItem, sprintName, type SprintItem } from "../lib/sprint.js";
 import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
@@ -1869,16 +1869,16 @@ async function submitDay(req: Request, res: Response) {
         result.basecampPushed++;
       }
 
-      /** The TL's "Sprint management" to-do for the day's sprint. Theirs to create, never ours. */
-      async function findManagementTodo() {
+      /** The TL's to-do for general work in the day's sprint. Theirs to create, never ours. */
+      async function findManagementTodo(wanted: SprintItem) {
         const sprint = sprintAt(await sprintCalendar(date), date);
         if (!sprint) throw new Error(`no sprint covers ${date}`);
         for (const listId of sortedListIds) {
           if (!new RegExp(`^s${sprint} Sprint Tasks`, "i").test((await fetchListName(listId)) ?? "")) continue;
-          const item = (await fetchSprintListTodos(listId)).find(t => isManagementItem(t.content));
+          const item = (await fetchSprintListTodos(listId)).find(t => isManagementItem(t.content, wanted));
           if (item) return { ...item, listId };
         }
-        throw new Error(`no "${sprintConfig.name}" to-do in s${sprint} Sprint Tasks: ask your TL, or add that list in Settings`);
+        throw new Error(`no "${wanted.name}" to-do in s${sprint} Sprint Tasks: ask your TL, or add that list in Settings`);
       }
 
       for (const entry of entries) {
@@ -1906,8 +1906,8 @@ async function submitDay(req: Request, res: Response) {
             }
           }
 
-          const general = asJiraKey(ticketNumber) === sprintConfig.ticket;
-          let todo = general ? await findManagementTodo() : await findTodoInLatestSprint(ticketNumber);
+          const general = sprintItem(ticketNumber);
+          let todo = general ? await findManagementTodo(general) : await findTodoInLatestSprint(ticketNumber);
           // Only my own tickets: reviewing or discussing one doesn't make it mine,
           // and the team's Sprint management item is nobody's to claim.
           const mine = !general && !todo?.assigneeId && await isMyTicket(ticketNumber);

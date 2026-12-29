@@ -2,7 +2,7 @@
 // the tools take issue keys and plain durations, and their answers are stable JSON.
 // Keep this file free of database imports so it can be tested on its own.
 import type { RemoteRow, SyncRow, LocalRow } from "./reconcile.ts";
-import { asJiraKey, isManagementItem, sprintConfig } from "./sprint.ts";
+import { asJiraKey, isManagementItem, sprintItems, type SprintItem } from "./sprint.ts";
 
 const endpoint = () => process.env.SPUNMETER_URL ?? "https://spunmeter.com/api/mcp";
 
@@ -217,14 +217,14 @@ export async function findEpic(call: Call, sprint: string, isBug: boolean) {
   return pickEpic(await sprintEpics(call, isBug), sprint, isBug);
 }
 
-/** The TL's "Sprint management" issue of that sprint. Theirs to create, never ours. */
-export async function findManagementIssue(call: Call, sprint: number): Promise<string | undefined> {
+/** The TL's issue of that sprint for general work, e.g. "Sprint management". Theirs to create, never ours. */
+export async function findManagementIssue(call: Call, sprint: number, item: SprintItem = sprintItems[0]): Promise<string | undefined> {
   const epic = (await sprintEpics(call, false)).find(e => new RegExp(`^s${sprint} Sprint Tasks`, "i").test(e.title))?.key;
   if (!epic) return;
   const reply = await call<{ issues?: Issue[] }>("search_issues", {
-    query: `parent = ${epic} AND text ~ ${JSON.stringify(sprintConfig.name)}`, status: "any", limit: 100,
+    query: `parent = ${epic} AND text ~ ${JSON.stringify(item.name)}`, status: "any", limit: 100,
   });
-  return reply.issues?.find(i => isManagementItem(i.title))?.key;
+  return reply.issues?.find(i => isManagementItem(i.title, item))?.key;
 }
 
 export async function createIssue(

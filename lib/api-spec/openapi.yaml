@@ -773,7 +773,7 @@ components:
           description: Local folder scanned for git repos, used by "Draft My Day" (comma-separated for several)
         sprintTicket:
           type: string
-          description: Ticket for general work, logged on each sprint's own item
+          description: Comma-separated tickets for general work, each logged on that sprint's own item
         ticketLabels:
           type: string
           description: One "KEY = Label" per line, shown beside the ticket

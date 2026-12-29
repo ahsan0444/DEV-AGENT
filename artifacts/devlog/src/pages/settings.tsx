@@ -82,7 +82,7 @@ const settingsSchema = z.object({
   workdayEnd: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM"),
   targetHoursPerDay: z.coerce.number().min(1, "Must be at least 1").max(24, "Must be 24 or less"),
   gitReposRoot: z.string().optional(),
-  sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+)?$/, "Use a ticket key like OMGXI-6874"),
+  sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+([\s,]+[A-Za-z]+-\d+)*[\s,]*)?$/, "Use ticket keys like OMGXI-6874, separated by commas"),
   ticketLabels: z.string().max(2000, "Too long"),
 });
 
@@ -657,11 +657,11 @@ export default function SettingsPage() {
                           name="sprintTicket"
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel className="text-xs text-foreground/80 uppercase tracking-wider">Sprint Ticket</FormLabel>
+                              <FormLabel className="text-xs text-foreground/80 uppercase tracking-wider">Sprint Tickets</FormLabel>
                               <FormControl>
                                 <Input placeholder="OMGXI-6874" {...field} className="text-sm font-mono" />
                               </FormControl>
-                              <FormDescription className="text-xs">Time on this ticket goes to that sprint's item, named by its label below.</FormDescription>
+                              <FormDescription className="text-xs">Time on these goes to each sprint's own item, named by its label below. Separate several with commas.</FormDescription>
                               <FormMessage />
                             </FormItem>
                           )}

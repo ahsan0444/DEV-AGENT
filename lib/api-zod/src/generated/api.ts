@@ -480,7 +480,9 @@ export const GetSettingsResponse = zod.object({
   sprintTicket: zod
     .string()
     .optional()
-    .describe("Ticket for general work, logged on each sprint's own item"),
+    .describe(
+      "Comma-separated tickets for general work, each logged on that sprint's own item",
+    ),
   ticketLabels: zod
     .string()
     .optional()
@@ -538,7 +540,9 @@ export const UpdateSettingsResponse = zod.object({
   sprintTicket: zod
     .string()
     .optional()
-    .describe("Ticket for general work, logged on each sprint's own item"),
+    .describe(
+      "Comma-separated tickets for general work, each logged on that sprint's own item",
+    ),
   ticketLabels: zod
     .string()
     .optional()

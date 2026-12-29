@@ -10,7 +10,7 @@
  *   emailGreeting        — email opening line (e.g. "AOA Sir,")
  *   emailSignature       — closing signature block (multi-line)
  *   gitReposRoot         — local folder scanned for git repos ("Reconstruct Day")
- *   sprintTicket         — ticket for general work, logged on each sprint's own item
+ *   sprintTicket         — tickets for general work, comma-separated, each logged on that sprint's own item
  *   ticketLabels         — one "KEY = Label" per line, shown beside the ticket
  *
  * Service credentials (tokens, passwords) are stored encrypted via credentials.ts.
@@ -128,7 +128,7 @@ router.put("/", async (req, res) => {
     workdayEnd: z.string().regex(/^\d{2}:\d{2}$/).optional(),
     targetHoursPerDay: z.number().min(1).max(24).optional(),
     gitReposRoot: z.string().optional(),
-    sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+)?$/).optional(),
+    sprintTicket: z.string().trim().regex(/^([A-Za-z]+-\d+([\s,]+[A-Za-z]+-\d+)*[\s,]*)?$/).optional(),
     ticketLabels: z.string().max(2000).optional(),
   });
   const parsed = schema.safeParse(req.body);

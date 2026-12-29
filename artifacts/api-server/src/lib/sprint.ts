@@ -8,35 +8,43 @@ export function sprintName(fields: Record<string, any>): string {
   return all.map(s => String(s?.name ?? "")).sort((a, b) => number(b) - number(a))[0] ?? "";
 }
 
-// General work (standups, reviews, meetings) goes on the "Sprint management" item
-// the TL makes each sprint. Both its ticket and its name come from Settings.
+// General work (standups, reviews, meetings) goes on an item the TL makes each
+// sprint, such as "Sprint management". The tickets and names come from Settings.
 export const DEFAULT_SPRINT_TICKET = "OMGXI-6874";
 export const DEFAULT_TICKET_LABELS = `${DEFAULT_SPRINT_TICKET} = Sprint management`;
 
-export const sprintConfig = { ticket: DEFAULT_SPRINT_TICKET, name: "Sprint management" };
+export type SprintItem = { ticket: string; name: string };
+export const sprintItems: SprintItem[] = [];
 
-/** `labels` holds one "KEY = Label" per line; the sprint ticket's label is the item's name. */
-export function setSprintConfig(ticket: string | null, labels: string | null) {
-  sprintConfig.ticket = (ticket?.trim() || DEFAULT_SPRINT_TICKET).toUpperCase();
-  const line = (labels ?? DEFAULT_TICKET_LABELS).split("\n")
-    .map(l => l.split("="))
-    .find(([key, name]) => key.trim().toUpperCase() === sprintConfig.ticket && name?.trim());
-  sprintConfig.name = line ? line.slice(1).join("=").trim() : "Sprint management";
+/** `tickets` is comma-separated; `labels` holds one "KEY = Label" per line, naming each item. */
+export function setSprintConfig(tickets: string | null, labels: string | null) {
+  const names = new Map((labels ?? DEFAULT_TICKET_LABELS).split("\n").map(line => {
+    const [key, ...name] = line.split("=");
+    return [key.trim().toUpperCase(), name.join("=").trim()] as const;
+  }));
+  const listed = (tickets?.trim() || DEFAULT_SPRINT_TICKET).toUpperCase().split(/[\s,]+/).filter(Boolean);
+  // Without a label, only the default has a name; any other then finds no item and is held.
+  sprintItems.splice(0, sprintItems.length, ...listed.map(ticket => ({
+    ticket, name: names.get(ticket) || (ticket === DEFAULT_SPRINT_TICKET ? "Sprint management" : ticket),
+  })));
+}
+setSprintConfig(null, null);
+
+/** The sprint item a key stands for. TLs sometimes write the project short (OMG-6874 for OMGXI-6874). */
+export function sprintItem(key: string): SprintItem | undefined {
+  const [project, number] = key.toUpperCase().split("-");
+  return sprintItems.find(i => i.ticket === key.toUpperCase()) ?? sprintItems.find(i => {
+    const [full, wanted] = i.ticket.split("-");
+    return number === wanted && !!project && full.startsWith(project);
+  });
 }
 
-// TLs sometimes write the project key short (OMG-6874 for OMGXI-6874).
-const isShortKey = (key: string) => {
-  const [project, number] = key.toUpperCase().split("-");
-  const [full, wanted] = sprintConfig.ticket.split("-");
-  return number === wanted && !!project && full.startsWith(project);
-};
+export const asJiraKey = (key: string) => sprintItem(key)?.ticket ?? key;
 
-export const asJiraKey = (key: string) => (isShortKey(key) ? sprintConfig.ticket : key);
-
-export function isManagementItem(title: string) {
-  const name = sprintConfig.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function isManagementItem(title: string, item: SprintItem = sprintItems[0]) {
+  const name = item.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const key = new RegExp(`\\b([A-Z]+-\\d+)\\s*-\\s*${name}`, "i").exec(title)?.[1];
-  return !!key && isShortKey(key);
+  return !!key && sprintItem(key) === item;
 }
 
 /** Number of the sprint ("S207 (TBC)") that had last started on `date`. */
