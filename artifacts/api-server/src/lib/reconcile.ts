@@ -22,7 +22,7 @@ const close = (a: number, b: number, parts: number) => Math.abs(a - b) <= Math.m
 /** A Basecamp id that can be read back and deleted. Older rows hold the word "synced". */
 export const realId = (id: string | null | undefined): id is string => /^\d+$/.test(id ?? "");
 /** One spelling for a ticket, however it was typed. */
-const same = (ticket: string) => asJiraKey(ticket.trim().toUpperCase().replace(/\s*-\s*/g, "-"));
+export const sameTicket = (ticket: string) => asJiraKey(ticket.trim().toUpperCase().replace(/\s*-\s*/g, "-"));
 const round = (n: number) => Math.round(n * 100) / 100;
 
 export function reconcile(local: LocalRow[], remote: RemoteRow[]): SyncRow[] {
@@ -34,12 +34,12 @@ export function reconcile(local: LocalRow[], remote: RemoteRow[]): SyncRow[] {
     return found;
   };
   for (const l of local) {
-    const r = row(l.date, same(l.ticketId));
+    const r = row(l.date, sameTicket(l.ticketId));
     r.local.push(l);
     r.localHours += l.durationHours;
   }
   for (const b of remote) {
-    const r = row(b.date, same(b.ticketId ?? ""));
+    const r = row(b.date, sameTicket(b.ticketId ?? ""));
     r.basecamp.push(b);
     r.basecampHours += b.hours;
   }

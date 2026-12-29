@@ -28,7 +28,7 @@ import nodemailer from "nodemailer";
 import axios from "axios";
 import { resync } from "./spunmeter";
 import { hold, isHeld } from "../lib/sending";
-import { realId } from "../lib/reconcile";
+import { realId, sameTicket } from "../lib/reconcile";
 import { minutesOf, ownTitle } from "../lib/spunmeter";
 import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
@@ -779,23 +779,25 @@ router.get("/basecamp-compare", async (req, res) => {
       await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
       await db.delete(settingsTable).where(eq(settingsTable.key, `bcPending:${lr.id}`));
     }
-    // Link exact copies, so editing or deleting a row also updates Basecamp. A
-    // looser match is only a guess, and a wrong link could delete hand-logged time.
-    for (const lr of localRows) {
-      if (lr.basecampSynced && realId(lr.basecampTimeEntryId)) continue;
-      const copy = findRemoteCopy(uniqueBcEntries, lr, lr.date, localSyncedIds);
-      if (!copy) continue;
-      lr.basecampSynced = true;
-      lr.basecampTimeEntryId = copy.id;
-      localSyncedIds.add(copy.id);
-      await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
-    }
-
     const remote = [];
     for (const bc of uniqueBcEntries) {
       const linked = localRows.find((l: { basecampTimeEntryId: string | null }) => l.basecampTimeEntryId === bc.id);
       const ticketId = linked?.ticketId ?? (bc.todoItemId ? await todoTicket(bc.todoItemId, auth) : undefined) ?? bc.parsedTicketId;
       remote.push({ ...bc, ticketId });
+    }
+
+    // Link exact copies, so editing or deleting a row also updates Basecamp. A
+    // looser match is only a guess, and a wrong link could delete hand-logged time.
+    for (const lr of localRows) {
+      if (lr.basecampSynced && realId(lr.basecampTimeEntryId)) continue;
+      const copy = findRemoteCopy(
+        // The same words and hours on another ticket's to-do are not this entry.
+        remote.filter(r => !r.ticketId || sameTicket(r.ticketId) === sameTicket(lr.ticketId)), lr, lr.date, localSyncedIds);
+      if (!copy) continue;
+      lr.basecampSynced = true;
+      lr.basecampTimeEntryId = copy.id;
+      localSyncedIds.add(copy.id);
+      await db.update(timeEntriesTable).set({ basecampSynced: true, basecampTimeEntryId: copy.id }).where(eq(timeEntriesTable.id, lr.id));
     }
 
     const rows = reconcile(localRows, remote);
