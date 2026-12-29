@@ -2,6 +2,7 @@
 // the tools take issue keys and plain durations, and their answers are stable JSON.
 // Keep this file free of database imports so it can be tested on its own.
 import type { RemoteRow, SyncRow, LocalRow } from "./reconcile.ts";
+import { asJiraKey, isManagementItem } from "./sprint.ts";
 
 const endpoint = () => process.env.SPUNMETER_URL ?? "https://spunmeter.com/api/mcp";
 
@@ -74,7 +75,7 @@ const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIR
 export function remoteRow(e: Entry): RemoteRow & { issueKey: string } {
   const [issueKey = "", ...title] = (e.issue ?? "").split(" ");
   const jira = `${title.join(" ")} ${e.note ?? ""}`.match(/\b[A-Z][A-Z0-9]+-\d+\b/)?.[0];
-  return { id: e.id, date: e.date, hours: e.minutes / 60, description: e.note ?? "", ticketId: jira ?? issueKey, issueKey };
+  return { id: e.id, date: e.date, hours: e.minutes / 60, description: e.note ?? "", ticketId: asJiraKey(jira ?? issueKey), issueKey };
 }
 
 export async function listEntries(call: Call, from: string, to: string) {
@@ -204,12 +205,26 @@ export function pickEpic(epics: { key: string; title: string; status?: string }[
   return (named.find(e => e.n === wanted) ?? named.find(e => e.status !== "Done"))?.key;
 }
 
-export async function findEpic(call: Call, sprint: string, isBug: boolean) {
+const sprintEpics = async (call: Call, isBug: boolean) => {
   const reply = await call<{ issues?: { key: string; title: string; status?: string }[] }>("search_issues", {
     query: `project = ${PROJECT} AND type = Epic AND text ~ "Sprint ${isBug ? "Bugs" : "Tasks"}" ORDER BY created DESC`,
     status: "any", limit: 100,
   });
-  return pickEpic(reply.issues ?? [], sprint, isBug);
+  return reply.issues ?? [];
+};
+
+export async function findEpic(call: Call, sprint: string, isBug: boolean) {
+  return pickEpic(await sprintEpics(call, isBug), sprint, isBug);
+}
+
+/** The TL's "Sprint management" issue of that sprint. Theirs to create, never ours. */
+export async function findManagementIssue(call: Call, sprint: number): Promise<string | undefined> {
+  const epic = (await sprintEpics(call, false)).find(e => new RegExp(`^s${sprint} Sprint Tasks`, "i").test(e.title))?.key;
+  if (!epic) return;
+  const reply = await call<{ issues?: Issue[] }>("search_issues", {
+    query: `parent = ${epic} AND text ~ "Sprint management"`, status: "any", limit: 100,
+  });
+  return reply.issues?.find(i => isManagementItem(i.title))?.key;
 }
 
 export async function createIssue(

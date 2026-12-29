@@ -5,10 +5,11 @@ import { db, timeEntriesTable } from "@workspace/db";
 import { and, eq, gte, lte, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
-import { jiraSprint, jiraTicket } from "../lib/jira";
+import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
+import { asJiraKey, SPRINT_MANAGEMENT, sprintAt } from "../lib/sprint";
 import {
-  attendanceAction, connect, createIssue, findEpic, findIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
+  attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
 
 const router = Router();
@@ -54,13 +55,22 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
   }
   if (!after) return { ref: null };
   try {
-    const issue = await findIssue(call, after.ticketId, await whoName(call), [], () => jiraSprint(after.ticketId));
+    const issue = asJiraKey(after.ticketId) === SPRINT_MANAGEMENT
+      ? await managementIssue(call, sprintAt(await sprintCalendar(after.date), after.date))
+      : await findIssue(call, after.ticketId, await whoName(call), [], () => jiraSprint(after.ticketId));
     if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
     const entry = { issue, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
     return { ref: await logEntry(call, entry, new Set()) };
   } catch (err) {
     return { ref: null, warning: `Removed from SpunMeter but not logged again (${err instanceof Error ? err.message : err}). Push it from Sync with SpunMeter.` };
   }
+}
+
+async function managementIssue(call: Call, sprint: number | undefined) {
+  if (!sprint) throw new Error("no sprint covers that date");
+  const issue = await findManagementIssue(call, sprint);
+  if (!issue) throw new Error(`SpunMeter has no "Sprint management" item for s${sprint} yet, ask your TL`);
+  return issue;
 }
 
 async function compare(call: Call, from: string, to: string) {
@@ -173,7 +183,17 @@ router.post("/push", async (req, res) => {
 
     const issues = new Map<string, string | undefined>();
     const failed = new Map<string, string>();
-    const tickets = [...new Set(safe.map(e => e.ticketId))];
+    const isGeneral = (e: LocalRow) => asJiraKey(e.ticketId) === SPRINT_MANAGEMENT;
+    const sprints = safe.some(isGeneral) ? await sprintCalendar(dates[0]) : [];
+    const keyOf = (e: LocalRow) => (isGeneral(e) ? `${SPRINT_MANAGEMENT} s${sprintAt(sprints, e.date) ?? "?"}` : e.ticketId);
+    for (const key of new Set(safe.filter(isGeneral).map(keyOf))) {
+      try {
+        issues.set(key, await managementIssue(call, Number(key.split(" s")[1]) || undefined));
+      } catch (err) {
+        failed.set(key, err instanceof Error ? err.message : String(err));
+      }
+    }
+    const tickets = [...new Set(safe.filter(e => !isGeneral(e)).map(e => e.ticketId))];
     for (let i = 0; i < tickets.length; i += 5) {
       await Promise.all(tickets.slice(i, i + 5).map(async ticket => {
         const hit = known.get(ticket);
@@ -212,9 +232,10 @@ router.post("/push", async (req, res) => {
     let stopped = false;
     const taken = new Set(remote.map(r => r.id));
     for (const e of safe) {
-      if (failed.has(e.ticketId)) continue;
-      const issue = issues.get(e.ticketId) ?? "";
-      plan.push({ entryId: e.id, date: e.date, ticketId: e.ticketId, hours: e.durationHours, issue, todo: fresh.has(e.ticketId) ? "new" : "existing" });
+      const key = keyOf(e);
+      if (failed.has(key)) continue;
+      const issue = issues.get(key) ?? "";
+      plan.push({ entryId: e.id, date: e.date, ticketId: e.ticketId, hours: e.durationHours, issue, todo: fresh.has(key) ? "new" : "existing" });
       if (dryRun) continue;
       try {
         const ref = await logEntry(call, { issue, date: e.date, minutes: minutesOf(e.durationHours), note: e.description }, taken);

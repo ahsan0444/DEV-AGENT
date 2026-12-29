@@ -1,7 +1,7 @@
 // What a new SpunMeter issue needs to know about its Jira ticket.
 import axios from "axios";
 import { getCredential } from "./credentials";
-import { SPRINT_FIELDS, sprintName } from "./sprint";
+import { SPRINT_FIELDS, SPRINT_MANAGEMENT, sprintName } from "./sprint";
 
 export async function jiraTicket(key: string) {
   if (!/^[A-Z][A-Z0-9]+-\d+$/i.test(key)) throw new Error("not a Jira ticket number");
@@ -36,4 +36,35 @@ export async function jiraSprint(key: string): Promise<string> {
     if (/not configured|not a Jira/.test((err as Error).message)) return "";
     throw err;
   }
+}
+
+/** Sprints with their start dates, read off recent tickets back to `since`. */
+export async function sprintCalendar(since: string) {
+  const [rawBaseUrl, email, token] = await Promise.all([
+    getCredential("jira.baseUrl", "JIRA_BASE_URL"),
+    getCredential("jira.userEmail", "JIRA_USER_EMAIL"),
+    getCredential("jira.apiToken", "JIRA_API_TOKEN"),
+  ]);
+  const base = rawBaseUrl?.replace(/\/$/, "");
+  if (!base || !email || !token) throw new Error("Jira is not configured");
+  const sprints = new Map<string, { name: string; startDate?: string }>();
+  let nextPageToken: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const r = await axios.get(`${base}/rest/api/3/search/jql`, {
+      auth: { username: email, password: token }, timeout: 30_000,
+      params: {
+        jql: `project = ${SPRINT_MANAGEMENT.split("-")[0]} AND sprint is not EMPTY ORDER BY updated DESC`,
+        fields: SPRINT_FIELDS, maxResults: 100, nextPageToken,
+      },
+    });
+    for (const issue of r.data.issues ?? []) {
+      for (const value of Object.values(issue.fields ?? {})) {
+        for (const s of Array.isArray(value) ? value : []) if (s?.name) sprints.set(s.name, s);
+      }
+    }
+    nextPageToken = r.data.nextPageToken;
+    // Old entries need sprints that today's tickets no longer mention.
+    if (!nextPageToken || [...sprints.values()].some(s => /^s\d/i.test(s.name) && (s.startDate?.slice(0, 10) ?? "9") <= since)) break;
+  }
+  return [...sprints.values()];
 }

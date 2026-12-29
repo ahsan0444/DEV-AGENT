@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, createIssue, findIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, findIssue, findManagementIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -182,4 +182,18 @@ test("skips a closed issue of an earlier sprint", async () => {
   assert.equal(await find(""), "OA-1");
   issues.pop();
   assert.equal(await find("Sprint 207"), undefined); // so a new one gets created
+});
+
+test("finds the TL's sprint management issue, and creates nothing", async () => {
+  const seen: string[] = [];
+  const call = (async (tool: string, args: any) => {
+    seen.push(tool);
+    return args.query.includes("parent =")
+      ? { issues: [{ key: "OA-99", title: "https://x/browse/OMG-6874 - Sprint management" }] }
+      : { issues: [{ key: "OA-86", title: "s207 Sprint Tasks" }] };
+  }) as any;
+  assert.equal(await findManagementIssue(call, 207), "OA-99");
+  assert.equal(await findManagementIssue(call, 208), undefined);
+  assert.ok(seen.every(t => t === "search_issues"));
+  assert.equal(remoteRow({ id: "a", date: "2026-12-09", minutes: 30, issue: "OA-99 https://x/browse/OMG-6874 - Sprint management" }).ticketId, "OMGXI-6874");
 });

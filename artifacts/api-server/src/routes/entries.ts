@@ -31,7 +31,8 @@ import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getCredential } from "../lib/credentials.js";
-import { sprintName } from "../lib/sprint.js";
+import { asJiraKey, isManagementItem, SPRINT_MANAGEMENT, sprintAt, sprintName } from "../lib/sprint.js";
+import { sprintCalendar } from "../lib/jira.js";
 import { spanError } from "../lib/time.js";
 import { definitelyNotSent, definitelyRejected, findRemoteCopy, namesTicket } from "../lib/dispatch.js";
 import { buildDraft, parseAttendance, withKnownPrefixes } from "../lib/draft.js";
@@ -677,7 +678,7 @@ async function todoTicket(todoId: string, auth: { username: string; password: st
       const r = await axios.get(`https://jintech.basecamphq.com/todo_items/${todoId}.xml`, { auth, responseType: "text" });
       const content = String(r.data).match(/<content>([\s\S]*?)<\/content>/)?.[1] ?? "";
       const key = content.match(/\b[A-Z][A-Z0-9]*-\d+\b/i)?.[0];
-      todoTickets.set(todoId, key ? normalizeTicketId(key) : undefined);
+      todoTickets.set(todoId, key ? asJiraKey(normalizeTicketId(key)) : undefined);
     } catch {
       return undefined; // try again next time
     }
@@ -1868,6 +1869,18 @@ async function submitDay(req: Request, res: Response) {
         result.basecampPushed++;
       }
 
+      /** The TL's "Sprint management" to-do for the day's sprint. Theirs to create, never ours. */
+      async function findManagementTodo() {
+        const sprint = sprintAt(await sprintCalendar(date), date);
+        if (!sprint) throw new Error(`no sprint covers ${date}`);
+        for (const listId of sortedListIds) {
+          if (!new RegExp(`^s${sprint} Sprint Tasks`, "i").test((await fetchListName(listId)) ?? "")) continue;
+          const item = (await fetchSprintListTodos(listId)).find(t => isManagementItem(t.content));
+          if (item) return { ...item, listId };
+        }
+        throw new Error(`no "Sprint management" to-do in s${sprint} Sprint Tasks: ask your TL, or add that list in Settings`);
+      }
+
       for (const entry of entries) {
         if (entry.basecampSynced) continue;
 
@@ -1877,7 +1890,7 @@ async function submitDay(req: Request, res: Response) {
           result.basecampErrors.push(`Could not parse ticket number from: ${entry.ticketId}`);
           continue;
         }
-        const ticketNumber = ticketMatch[0];
+        const ticketNumber = asJiraKey(ticketMatch[0]);
 
         const planned = (todo: "existing" | "new" | "logged", assign = false) =>
           result.plan.push({ entryId: entry.id, date, ticketId: ticketNumber, hours: entry.durationHours, todo, assign });
@@ -1893,9 +1906,11 @@ async function submitDay(req: Request, res: Response) {
             }
           }
 
-          let todo = await findTodoInLatestSprint(ticketNumber);
-          // Only my own tickets: reviewing or discussing one doesn't make it mine.
-          const mine = !todo?.assigneeId && await isMyTicket(ticketNumber);
+          const general = asJiraKey(ticketNumber) === SPRINT_MANAGEMENT;
+          let todo = general ? await findManagementTodo() : await findTodoInLatestSprint(ticketNumber);
+          // Only my own tickets: reviewing or discussing one doesn't make it mine,
+          // and the team's Sprint management item is nobody's to claim.
+          const mine = !general && !todo?.assigneeId && await isMyTicket(ticketNumber);
           if (mine === undefined) {
             result.basecampErrors.push(`Couldn't ask Jira whether ${ticketNumber} is yours, so its to-do stays unassigned`);
           }
