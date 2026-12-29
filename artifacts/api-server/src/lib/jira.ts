@@ -26,3 +26,13 @@ export async function jiraTicket(key: string) {
     mine: (mine.data.issues?.length ?? 0) > 0,
   };
 }
+
+/** The sprint a ticket is in, "" when Jira isn't set up or the key isn't Jira's. */
+export async function jiraSprint(key: string): Promise<string> {
+  try {
+    return (await jiraTicket(key)).sprint;
+  } catch (err) {
+    if (/not configured|not a Jira/.test((err as Error).message)) return "";
+    throw err;
+  }
+}

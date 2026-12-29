@@ -65,7 +65,7 @@ export async function connect(token: string, timeoutMs = 30_000): Promise<Call> 
 }
 
 type Entry = { id: string; date: string; minutes: number; issue?: string; note?: string };
-type Issue = { key: string; title: string; assignee?: string; updated?: string };
+type Issue = { key: string; title: string; assignee?: string; updated?: string; status?: string };
 
 const JIRA_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/g;
 const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIRA_KEY) ?? ([] as string[])).includes(ticket.toUpperCase());
@@ -97,9 +97,24 @@ export function pickIssue(ticket: string, issues: Issue[], me: string, recent: s
     Number(b.assignee === me) - Number(a.assignee === me) || (b.updated ?? "").localeCompare(a.updated ?? ""))[0]?.key;
 }
 
-export async function findIssue(call: Call, ticket: string, me: string, recent: string[]) {
+/** Closed work of an earlier sprint than the ticket is in now: it takes no more time. */
+async function isStale(call: Call, issue: Issue, sprintOf: () => Promise<string>) {
+  if (issue.status !== "Done") return false;
+  const { parent } = await call<{ parent?: string }>("get_issue", { key: issue.key, comments: 0 });
+  const had = parent?.match(/\bs(\d+) Sprint (?:Bugs|Tasks)/i)?.[1];
+  const now = had ? (await sprintOf()).match(/\d+/)?.[0] : undefined;
+  return !!had && !!now && Number(had) < Number(now);
+}
+
+/** `sprintOf` names the ticket's Jira sprint; without it any issue will do. */
+export async function findIssue(call: Call, ticket: string, me: string, recent: string[], sprintOf?: () => Promise<string>) {
   const reply = await call<{ issues?: Issue[] }>("search_issues", { text: ticket, status: "any", limit: 100 });
-  return pickIssue(ticket, reply.issues ?? [], me, recent);
+  let left = reply.issues ?? [];
+  for (;;) {
+    const key = pickIssue(ticket, left, me, recent);
+    if (!key || !sprintOf || !(await isStale(call, left.find(i => i.key === key)!, sprintOf))) return key;
+    left = left.filter(i => i.key !== key);
+  }
 }
 
 /**
@@ -198,7 +213,7 @@ export async function findEpic(call: Call, sprint: string, isBug: boolean) {
 }
 
 export async function createIssue(
-  call: Call, issue: { ticket: string; title: string; type: string; parent?: string; mine: boolean },
+  call: Call, issue: { ticket: string; title: string; type: string; parent?: string; mine: boolean; sprint?: string },
 ): Promise<string> {
   try {
     const reply = await call<{ key?: string }>("create_issue", {
@@ -210,7 +225,7 @@ export async function createIssue(
     return reply.key;
   } catch (err) {
     // No answer doesn't mean not created: look before anyone tries again.
-    const arrived = timedOut(err) ? await findIssue(call, issue.ticket, "", []).catch(() => undefined) : undefined;
+    const arrived = timedOut(err) ? await findIssue(call, issue.ticket, "", [], async () => issue.sprint ?? "").catch(() => undefined) : undefined;
     if (arrived) return arrived;
     throw err;
   }

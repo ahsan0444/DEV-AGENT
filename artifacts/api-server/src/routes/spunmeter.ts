@@ -5,7 +5,7 @@ import { db, timeEntriesTable } from "@workspace/db";
 import { and, eq, gte, lte, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import { getCredential } from "../lib/credentials";
-import { jiraTicket } from "../lib/jira";
+import { jiraSprint, jiraTicket } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import {
   attendanceAction, connect, createIssue, findEpic, findIssue, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
@@ -54,7 +54,7 @@ export async function resync(before: Row, after: Row | null): Promise<{ ref: str
   }
   if (!after) return { ref: null };
   try {
-    const issue = await findIssue(call, after.ticketId, await whoName(call), []);
+    const issue = await findIssue(call, after.ticketId, await whoName(call), [], () => jiraSprint(after.ticketId));
     if (!issue) throw new Error(`no SpunMeter issue for ${after.ticketId}`);
     const entry = { issue, date: after.date, minutes: minutesOf(after.durationHours), note: after.description };
     return { ref: await logEntry(call, entry, new Set()) };
@@ -179,7 +179,7 @@ router.post("/push", async (req, res) => {
         const hit = known.get(ticket);
         if (hit && Date.now() - hit.at < KEEP_MS) return void issues.set(ticket, hit.issue);
         try {
-          const issue = await findIssue(call, ticket, me, recent);
+          const issue = await findIssue(call, ticket, me, recent, () => jiraSprint(ticket));
           issues.set(ticket, issue);
           if (issue) known.set(ticket, { issue, at: Date.now() });
         } catch (err) {
@@ -198,7 +198,7 @@ router.post("/push", async (req, res) => {
         fresh.add(ticket);
         if (dryRun) continue;
         const parent = await findEpic(call, jira.sprint, jira.isBug);
-        const issue = await createIssue(call, { ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine });
+        const issue = await createIssue(call, { ticket, title: jira.title, type: jira.isBug ? "Bug" : "Task", parent, mine: jira.mine, sprint: jira.sprint });
         issues.set(ticket, issue);
         known.set(ticket, { issue, at: Date.now() });
         notes.push(`Created ${issue} for ${ticket}${parent ? "" : " (no sprint epic found)"}`);

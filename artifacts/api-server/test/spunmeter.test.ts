@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { reconcile, type LocalRow } from "../src/lib/reconcile.ts";
-import { attendanceAction, connect, createIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
+import { attendanceAction, connect, createIssue, findIssue, pickEpic, listEntries, logEntry, pickIssue, remoteRow, removeEntry, sendable, minutesOf } from "../src/lib/spunmeter.ts";
 
 const title = "https://x.atlassian.net/browse/OMGXI-10952 - UI issue";
 
@@ -166,4 +166,20 @@ test("a timed-out issue creation is looked up, not repeated", async () => {
   assert.equal(await createIssue(answering([{ key: "OA-9", title }]), wanted), "OA-9");
   await assert.rejects(createIssue(answering([]), wanted), /slow/);
   assert.equal(creates, 2);
+});
+
+test("skips a closed issue of an earlier sprint", async () => {
+  const issues = [
+    { key: "OA-1", title, status: "Done" },
+    { key: "OA-2", title, status: "In Progress" },
+  ];
+  const parents: Record<string, string> = { "OA-1": "OA-9 s204 Sprint Bugs" };
+  const call = (async (tool: string, args: any) =>
+    tool === "search_issues" ? { issues } : { parent: parents[args.key] }) as any;
+  const find = (sprint: string, list = ["OA-1"]) => findIssue(call, "OMGXI-10952", "Me", list, async () => sprint);
+  assert.equal(await find("Sprint 207"), "OA-2");
+  assert.equal(await find("Sprint 204"), "OA-1"); // same sprint: a late fix stays on its issue
+  assert.equal(await find(""), "OA-1");
+  issues.pop();
+  assert.equal(await find("Sprint 207"), undefined); // so a new one gets created
 });
