@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -124,13 +125,22 @@ export default function SprintPage() {
   // Without the admin setting, only your own tickets are written.
   const syncAll = useQuery({ queryKey: ["sprint/config"], queryFn: () => sprintApi<{ config: Config; created: QaMade[] }>("config") }).data?.config.syncAll === true;
   const writable = visible.filter(t => syncAll || t.mine);
-  const creates = writable.filter(t => rows[t.key]?.action === "create").length;
-  const updates = writable.filter(t => rows[t.key]?.action === "update").length;
+  const pickable = writable.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? ""));
+  // Ticked unless unticked, so Sync still does everything by default.
+  const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set<string>());
+  const picked = pickable.filter(t => !unticked.has(t.key));
+  const tick = (list: Ticket[], on: boolean) => setUnticked(before => {
+    const next = new Set(before);
+    for (const t of list) if (on) next.delete(t.key); else next.add(t.key);
+    return next;
+  });
+  const creates = picked.filter(t => rows[t.key]?.action === "create").length;
+  const updates = picked.length - creates;
 
   const sync = async () => {
     setSyncing(true);
     setError("");
-    const keys = writable.filter(t => ["create", "update"].includes(rows[t.key]?.action ?? "")).map(t => t.key);
+    const keys = picked.map(t => t.key);
     try {
       stop.current = new AbortController();
       setProgress({ done: 0, total: keys.length });
@@ -190,7 +200,7 @@ export default function SprintPage() {
               </Button>
               <Button disabled={syncing || checking || !(creates + updates)} onClick={sync}>
                 {(syncing || checking) && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
-                {syncing ? (progress?.done ? `Syncing ${progress.done} of ${progress.total}` : "Preparing…") : checking ? "Checking" : creates + updates ? `Create ${creates}, update ${updates}` : writable.length ? "All in step" : "Nothing to sync"}
+                {syncing ? (progress?.done ? `Syncing ${progress.done} of ${progress.total}` : "Preparing…") : checking ? "Checking" : picked.length ? `Create ${creates}, update ${updates}` : pickable.length ? "Nothing selected" : writable.length ? "All in step" : "Nothing to sync"}
               </Button>
             </div>
           </div>
@@ -262,6 +272,11 @@ export default function SprintPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-8">
+                    <Checkbox aria-label="Select all shown tickets" disabled={syncing || !pickable.length}
+                      checked={picked.length ? picked.length === pickable.length || "indeterminate" : false}
+                      onCheckedChange={v => tick(pickable, v === true)} />
+                  </TableHead>
                   <TableHead>Ticket</TableHead>
                   <TableHead>Jira</TableHead>
                   <TableHead>SpunMeter</TableHead>
@@ -274,6 +289,12 @@ export default function SprintPage() {
                   const row = rows[t.key];
                   return (
                     <TableRow key={t.key}>
+                      <TableCell>
+                        {pickable.includes(t) && (
+                          <Checkbox aria-label={`Sync ${t.key}`} disabled={syncing} checked={!unticked.has(t.key)}
+                            onCheckedChange={v => tick([t], v === true)} />
+                        )}
+                      </TableCell>
                       <TableCell className="max-w-xs">
                         <Link href={t.title.split(" - ")[0]}>{t.key}</Link>
                         <p className="truncate text-xs text-muted-foreground" title={t.title}>{t.title.split(" - ").slice(1).join(" - ")}</p>

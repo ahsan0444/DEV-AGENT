@@ -321,7 +321,7 @@ export function BulkImportModal({ isOpen, onClose }: BulkImportModalProps) {
   const errorRows = importResult?.errors ?? [];
   const skippedRows = submittedRows.filter(r => skippedKeySet.has(rowKey(r)));
   const createdRows = submittedRows.filter(r =>
-    !skippedKeySet.has(rowKey(r)) && !errorRows.some((e: string) => e.startsWith(`${r.date} ${r.startTime}:`))
+    !skippedKeySet.has(rowKey(r)) && !errorRows.some((e: string) => e.startsWith(`${rowKey(r)}:`) || e.startsWith(`${r.date} ${r.startTime}:`))
   );
   const affectedDates = [...new Set(submittedRows.map(r => r.date))].sort();
 

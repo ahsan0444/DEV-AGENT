@@ -32,3 +32,10 @@ test("log lines become a table with a total, other text is escaped", () => {
   assert.match(html, /1h 40m<\/td><\/tr><\/table>/);
   assert.doesNotMatch(emailHtml("09:00 10:00 AB-1 – x", "javascript:alert(1)"), /<a /);
 });
+
+test("work without a ticket number stays in the one table and its total", () => {
+  const html = emailHtml("09:00 11:00 OMGXI-1 – a\n11:00 12:00 MISC – b\n12:00 13:00 CODE_REVIEW – c", "https://j");
+  assert.equal(html.match(/<table/g)?.length, 1);
+  assert.match(html, />4h</);
+  assert.doesNotMatch(html, /browse\/MISC/);
+});

@@ -9,8 +9,8 @@ import { jiraSprint, jiraTicket, sprintCalendar } from "../lib/jira";
 import { rangeOf, reconcile, type LocalRow } from "../lib/reconcile";
 import { sprintAt, sprintItem, type SprintItem } from "../lib/sprint";
 import { loadConfig, turn, memo, spunmeter, type SpunmeterConfig } from "../lib/sprint-config";
-import { ensureQa, notMine } from "../lib/sprint-sync";
-import { fieldChanges } from "../lib/fields";
+import { ensureQa, followJira, notMine } from "../lib/sprint-sync";
+import { parseStatuses } from "../lib/status";
 import {
   attendanceAction, connect, createIssue, findEpic, findIssue, findManagementIssue, cmsPlace, findQaEpic, qaCopies, ownTitle, bulkLookup, isDown, type Lookup, searchScope, pickIssue, PROJECT, isOurs, listEntries, logEntry, minutesOf, removeEntry, sendable, whoName, type Call,
 } from "../lib/spunmeter";
@@ -340,20 +340,19 @@ router.post("/push", async (req, res) => {
     // Time logged on a ticket brings its Jira fields with it. QA's copies are theirs.
     if (!cfg.logQa && !stopped && logged.size) {
       const skipped = (what: string, err: unknown) =>
-        notes.push(`${what}: time logged, but assignee, estimate and points not updated (${err instanceof Error ? err.message : err}).`);
+        notes.push(`${what}: time logged, but status, assignee, estimate and points not updated (${err instanceof Error ? err.message : err}).`);
       // Nothing here may turn a finished push into a failed one.
       try {
-        const { members } = await memo("members", 10 * MINUTES, () => call<{ members: string[] }>("get_project", { project: PROJECT, templates: false }));
+        const info = await memo("project info", 10 * MINUTES, () => call<{ statuses: string[]; members: string[] }>("get_project", { project: PROJECT, templates: false }));
+        const ctx = { statuses: parseStatuses(info.statuses), map: cfg.statusMap, members: info.members };
         for (const [ticket, issue] of logged) {
           if (ticket.startsWith(`${PROJECT}-`)) continue;
           try {
             const jira = await jiraTicket(ticket);
             // Time on someone else's ticket is yours to log; its fields are not yours to change.
             if (!cfg.syncAll && !jira.mine) continue;
-            const held = await call<{ title?: string; storyPoints?: number; estimate?: string; assignee?: string }>("get_issue", { key: issue, comments: 0 });
-            if (held.title && !ownTitle(held.title, ticket)) continue;
-            const changes = fieldChanges(jira, held, members, cfg.statusMap);
-            if (Object.keys(changes).length) await call("update_issue", { key: issue, ...changes });
+            const why = await followJira(call, ctx, ticket, issue, jira);
+            if (why) notes.push(`${ticket}: ${why}.`);
           } catch (err) {
             skipped(ticket, err);
             if (isDown(err)) break;

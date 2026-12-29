@@ -78,8 +78,9 @@ router.get("/", async (req, res) => {
     const hourMap = new Map<number, number>();
     for (const e of entries) {
       const startHour = parseInt(e.startTime.split(":")[0]);
-      const endHour = parseInt(e.endTime.split(":")[0]);
-      for (let h = startHour; h <= endHour; h++) {
+      const [endHour, endMinute] = e.endTime.split(":").map(Number);
+      // 09:00–10:00 is the 9 o'clock hour only.
+      for (let h = startHour; h * 60 < endHour * 60 + endMinute; h++) {
         hourMap.set(h, (hourMap.get(h) ?? 0) + 1);
       }
     }

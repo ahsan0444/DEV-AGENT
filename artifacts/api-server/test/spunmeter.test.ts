@@ -310,3 +310,9 @@ test("a bulk lookup still finds an unfiled issue beside a stale filed one", asyn
   const found = await findIssue(call, "OMGXI-10952", "Me", [], async () => "S207", new Set(), ["OA-70"], lookup);
   assert.equal(found, "OA-9");
 });
+
+test("a title that only refers to a ticket is not that ticket's", () => {
+  const issues = [{ key: "OA-30", title: "https://x/browse/OMGXI-9300 - Regression from OMGXI-9299" }];
+  assert.equal(pickIssue("OMGXI-9299", issues, "Me", []), undefined);
+  assert.equal(pickIssue("OMGXI-9300", issues, "Me", []), "OA-30");
+});

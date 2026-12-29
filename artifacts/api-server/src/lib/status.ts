@@ -16,6 +16,8 @@ export function parseStatuses(list: string[]): Status[] {
 const plain = (name: string) => name.toLowerCase().replace(/\s+/g, "");
 const ORDER: Category[] = ["todo", "in_progress", "done"];
 const QA_DEFAULT = ["devtesting", "qatesting"];
+/** Jira statuses that come after code review: without their own column they rest in review. */
+const PAST_REVIEW = ["devtesting", "qatesting", "readyforqa", "testing", "uat", "forrelease", "readyforrelease"];
 
 const entry = (map: StatusMap, jiraName: string) =>
   Object.entries(map).find(([name]) => plain(name) === plain(jiraName))?.[1];
@@ -29,7 +31,12 @@ export function targetStatus(jira: Status, spun: Status[], map: StatusMap, curre
   if (jira.category === "done" || current?.category === "done") return;
   const open = spun.filter(s => s.category !== "done");
   const named = (name?: string) => (name ? open.find(s => plain(s.name) === plain(name)) : undefined);
-  const exact = named(entry(map, jira.name)?.to) ?? named(jira.name);
+  // Never back from a column that comes after review.
+  const review = PAST_REVIEW.includes(plain(jira.name))
+    ? open.find(s => plain(s.name).includes("review")
+      && spun.findIndex(o => o.name === s.name) >= spun.findIndex(o => o.name === current?.name))
+    : undefined;
+  const exact = named(entry(map, jira.name)?.to) ?? named(jira.name) ?? review;
   // Only guessing by category: a ticket already in it may be further along, so leave it.
   if (!exact && current?.category === jira.category) return;
   const to = exact ?? open.find(s => s.category === jira.category);

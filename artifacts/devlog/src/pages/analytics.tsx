@@ -85,7 +85,8 @@ export default function AnalyticsPage() {
     if (range === "week") {
       d.setDate(d.getDate() + delta * 7);
     } else {
-      d.setMonth(d.getMonth() + delta);
+      // From the 1st, so the 31st doesn't skip a shorter month.
+      d.setMonth(d.getMonth() + delta, 1);
     }
     setReferenceDate(format(d, "yyyy-MM-dd"));
   };

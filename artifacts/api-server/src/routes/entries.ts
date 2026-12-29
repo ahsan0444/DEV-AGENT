@@ -27,6 +27,7 @@ import { z } from "zod/v4";
 import nodemailer from "nodemailer";
 import axios from "axios";
 import { resync } from "./spunmeter";
+import { minutesOf, ownTitle } from "../lib/spunmeter";
 import { lookup as dnsLookup } from "dns/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -403,7 +404,9 @@ router.put("/:id", async (req, res) => {
     let basecampNote: string | undefined;
     // What Basecamp holds: the day, the ticket, the text and the hours.
     const logged = { date: existing[0].date, ticketId: existing[0].ticketId, description: existing[0].description, durationHours: existing[0].durationHours };
-    const changed = Object.entries(logged).some(([k, v]) => k in updates && updates[k] !== v);
+    const changed = Object.entries(logged).some(([k, v]) => k in updates && (k === "durationHours"
+      ? minutesOf(updates[k] as number) !== minutesOf(v as number)
+      : updates[k] !== v));
     if (changed && existing[0].basecampSynced && existing[0].basecampTimeEntryId) {
       try {
         const bcToken = await getCredential("basecamp.apiToken", "BASECAMP_API_TOKEN");
@@ -462,6 +465,12 @@ router.delete("/:id", async (req, res) => {
     const entry = existing[0];
     if (await getSetting(`bcPending:${id}`)) return res.status(409).json({ error: UNCONFIRMED });
 
+    // Kept here if SpunMeter still holds it, so hours never stay there unnoticed.
+    const spunmeter = await resync(entry, null);
+    if (spunmeter.ref && spunmeter.ref !== "marked" && spunmeter.ref !== "sent") {
+      return res.status(502).json({ error: spunmeter.warning ?? "Couldn't remove it from SpunMeter" });
+    }
+
     // If synced and we have the Basecamp time entry ID, delete it from Basecamp
     if (entry.basecampSynced && entry.basecampTimeEntryId) {
       try {
@@ -475,15 +484,11 @@ router.delete("/:id", async (req, res) => {
       } catch (err: any) {
         // Already gone is fine; anything else would leave hours there with no record here.
         if (err?.response?.status !== 404) {
+          // SpunMeter's copy is already gone, so the row must not claim it.
+          await db.update(timeEntriesTable).set({ spunmeterRef: spunmeter.ref }).where(eq(timeEntriesTable.id, id));
           return res.status(502).json({ error: "Couldn't remove it from Basecamp; try again." });
         }
       }
-    }
-
-    // Kept here if SpunMeter still holds it, so hours never stay there unnoticed.
-    const spunmeter = await resync(entry, null);
-    if (spunmeter.ref && spunmeter.ref !== "marked" && spunmeter.ref !== "sent") {
-      return res.status(502).json({ error: spunmeter.warning ?? "Couldn't remove it from SpunMeter" });
     }
 
     await db.delete(timeEntriesTable).where(eq(timeEntriesTable.id, id));
@@ -767,7 +772,7 @@ router.get("/basecamp-compare", async (req, res) => {
     const remote = [];
     for (const bc of uniqueBcEntries) {
       const linked = localRows.find((l: { basecampTimeEntryId: string | null }) => l.basecampTimeEntryId === bc.id);
-      const ticketId = linked?.ticketId ?? bc.parsedTicketId ?? (bc.todoItemId ? await todoTicket(bc.todoItemId, auth) : undefined);
+      const ticketId = linked?.ticketId ?? (bc.todoItemId ? await todoTicket(bc.todoItemId, auth) : undefined) ?? bc.parsedTicketId;
       remote.push({ ...bc, ticketId });
     }
 
@@ -1334,7 +1339,7 @@ async function buildEmailContent(
 
   // Plain log lines: "09:13 09:52 OMGXI-9507 – Description text"
   const logLines = sorted.map(e =>
-    `${e.startTime} ${e.endTime} ${normalizeTicketId(e.ticketId)} – ${e.description}`
+    `${e.startTime} ${e.endTime} ${normalizeTicketId(e.ticketId)} – ${e.description.replace(/\s+/g, " ")}`
   );
 
   const body = [
@@ -1597,7 +1602,8 @@ async function submitDay(req: Request, res: Response) {
         for (const listId of sortedListIds) {
           try {
             const todos = await fetchSprintListTodos(listId);
-            const match = todos.find(t => namesTicket(t.content ?? "", ticketNumber));
+            // "AA-2 - regression from AA-1" is AA-2's to-do, not AA-1's.
+            const match = todos.find(t => namesTicket(t.content ?? "", ticketNumber) && (!/-\d+$/.test(ticketNumber) || ownTitle(t.content ?? "", ticketNumber)));
             if (match) matches.push({ listId, todoId: match.todoId, assigneeId: match.assigneeId, content: match.content });
           } catch (err) {
             // A deleted list (404) holds nothing; any other failure hides todos.

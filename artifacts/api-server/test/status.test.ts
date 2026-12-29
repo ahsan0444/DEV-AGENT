@@ -41,3 +41,15 @@ test("a longer pipeline is not rewound by a status it has no column for", () => 
   assert.equal(targetStatus(jira("Code review"), pipeline, {}, pipeline[3]), undefined);
   assert.equal(targetStatus(jira("Dev testing"), pipeline, {}, pipeline[1]), "Dev testing");
 });
+
+const reviewed = parseStatuses(["To Do (todo)", "In Progress (in progress)", "In Review (in progress)", "Done (done)"]);
+
+test("statuses past review rest in the review column", () => {
+  for (const name of ["Dev testing", "QA Testing", "UAT"]) {
+    assert.equal(targetStatus(jira(name), reviewed, {}, reviewed[1]), "In Review", name);
+    assert.equal(targetStatus(jira(name), reviewed, {}, reviewed[0]), "In Review", name);
+  }
+  assert.equal(targetStatus(jira("In review"), reviewed, {}, reviewed[1]), "In Review");
+  assert.equal(targetStatus(jira("UAT"), reviewed, {}, reviewed[2]), undefined);
+  assert.equal(targetStatus(jira("UAT"), pipeline, {}, pipeline[3]), undefined);
+});

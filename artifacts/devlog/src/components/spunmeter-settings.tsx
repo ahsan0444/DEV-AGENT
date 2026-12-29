@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { sprintApi, type Config, type Options, type QaMade } from "@/lib/sprint-api";
 
 const AUTO = "auto";
+const PAST_REVIEW = ["devtesting", "qatesting", "readyforqa", "testing", "uat", "forrelease", "readyforrelease"];
 const QA_DEFAULT = ["dev testing", "qa testing"];
 
 function Picker({ label, value, onChange, options, auto }: {
@@ -82,10 +83,11 @@ export function SpunmeterSettings() {
     });
   };
 
-  // Mirrors the server: same name, else the first of the same kind.
+  // Mirrors the server: same name, else review for what follows review, else the first of the same kind.
   const plain = (name: string) => name.toLowerCase().replace(/\s+/g, "");
   const picks = (jira: { name: string; category: string }) =>
     (spunStatuses.find(s => s.category !== "done" && plain(s.name) === plain(jira.name))
+      ?? (PAST_REVIEW.includes(plain(jira.name)) ? spunStatuses.find(s => s.category !== "done" && plain(s.name).includes("review")) : undefined)
       ?? spunStatuses.find(s => s.category === jira.category && s.category !== "done"))?.name;
   const needsQa = (name: string) => config.statusMap[name]?.qa ?? QA_DEFAULT.includes(name.toLowerCase());
   const epicOptions = epics.map(e => ({ value: e.key, label: `${e.title} (${e.key})` }));

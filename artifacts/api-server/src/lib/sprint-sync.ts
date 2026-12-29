@@ -35,6 +35,29 @@ export async function notMine(call: Call, qaEpic: string | undefined, ticket: st
   return new Set(copies.filter(c => c.assignee !== me).map(c => c.key));
 }
 
+/** The move Jira's status asks for, or why the pipeline won't allow it. */
+function statusMove(jira: Status, statuses: Status[], map: StatusMap, now: Pick<Now, "status" | "statusCategory" | "canMoveTo">) {
+  const to = targetStatus(jira, statuses, map, { name: now.status, category: now.statusCategory });
+  return to && now.canMoveTo && !now.canMoveTo.includes(to)
+    ? { why: `can't move to ${to}, only to ${now.canMoveTo.join(" or ") || "nothing"}` }
+    : { setStatus: to };
+}
+
+/** Time logged on a ticket brings its Jira assignee, estimate, points and status with it. */
+export async function followJira(
+  call: Call, ctx: Pick<Ctx, "statuses" | "map" | "members">, ticket: string, issue: string,
+  jira: Parameters<typeof fieldChanges>[0],
+): Promise<string | undefined> {
+  const now = await call<Now>("get_issue", { key: issue, comments: 0 });
+  if (now.title && !ownTitle(now.title, ticket)) return;
+  const fields = fieldChanges(jira, now, ctx.members ?? [], ctx.map);
+  const { setStatus, why } = statusMove(jira.status, ctx.statuses, ctx.map, now);
+  // Fields first: a move the pipeline refuses must not cost them.
+  if (Object.keys(fields).length) await call("update_issue", { key: issue, ...fields });
+  if (setStatus) await call("transition_issue", { key: issue, status: setStatus });
+  return why;
+}
+
 /** What differs between a Jira ticket and the SpunMeter issue that exists for it. */
 async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string, had?: Now): Promise<Row> {
   const now = had ?? ctx.known?.(issue, t) ?? await call<Now>("get_issue", { key: issue, comments: 0 });
@@ -42,12 +65,7 @@ async function changes(call: Call, ctx: Ctx, t: Ticket, issue: string, had?: Now
   if (now.title && !ownTitle(now.title, t.key)) {
     return { key: t.key, issue, url: now.url, status: now.status, action: "none", why: `${issue} is another ticket's, only mentioning this one` };
   }
-  let setStatus = targetStatus(t.jiraStatus, ctx.statuses, ctx.map, { name: now.status, category: now.statusCategory });
-  let why: string | undefined;
-  if (setStatus && now.canMoveTo && !now.canMoveTo.includes(setStatus)) {
-    why = `can't move to ${setStatus}, only to ${now.canMoveTo.join(" or ") || "nothing"}`;
-    setStatus = undefined;
-  }
+  const { setStatus, why } = statusMove(t.jiraStatus, ctx.statuses, ctx.map, now);
   const fields = fieldChanges({ status: t.jiraStatus, points: t.points, estimate: t.estimate, assignee: t.assignee }, now, ctx.members ?? [], ctx.map);
   const { storyPoints: setPoints, estimateHours: setEstimate, assignee: setAssignee } = fields;
   return {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { apply, ensureQa, inspect, inspectAll, prepare, withoutQa, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
+import { apply, ensureQa, followJira, inspect, inspectAll, prepare, withoutQa, type Ctx, type Ticket } from "../src/lib/sprint-sync.ts";
 import { parseStatuses } from "../src/lib/status.ts";
 
 const url = (key: string) => `https://x/browse/${key} - t`;
@@ -36,7 +36,7 @@ function spunmeter(issues: Fake[], { slowCreate = false } = {}) {
       reads.push(`get_issue ${args.key}`);
       return {
         ...found, statusCategory: { "To Do": "todo", "In Progress": "in_progress", Done: "done" }[found!.status],
-        canMoveTo: ["To Do", "In Progress", "Done"].filter(s => s !== found!.status),
+        canMoveTo: ["To Do", "In Progress", "In Review", "Done"].filter(s => s !== found!.status),
       };
     }
     writes.push(`${tool} ${JSON.stringify(args)}`);
@@ -175,8 +175,9 @@ test("another ticket's issue that mentions this one is never written", async () 
   const other = { key: "OA-20", title: "https://x/browse/AA-2 - regression from AA-1", parent: "OA-1", status: "In Progress", assignee: "Me" };
   const t = ticket({ estimate: 40, assignee: "Sam Lee", jiraStatus: { name: "In Progress", category: "in_progress" } });
   const alone = spunmeter([other]);
-  assert.equal((await apply(alone.call, { ...ctx, members: ["Sam Lee"] }, t)).action, "none");
-  assert.equal(alone.writes.length, 0);
+  // AA-1 gets an issue of its own.
+  assert.equal((await apply(alone.call, { ...ctx, members: ["Sam Lee"] }, t)).action, "create");
+  assert.ok(!alone.writes.some(w => w.includes("OA-20")));
   const both = spunmeter([other, { key: "OA-10", title: url("AA-1"), parent: "OA-1", status: "In Progress", assignee: "Sam" }]);
   assert.equal((await inspect(both.call, ctx, t)).issue, "OA-10");
 });
@@ -189,4 +190,23 @@ test("writing many tickets reads once, not once per ticket", async () => {
   assert.equal(writes.filter(w => w.startsWith("create_issue")).length, 10);
   assert.equal(writes.length, 30);
   assert.ok(reads.length <= 8, `${reads.length} reads: ${reads.join(" | ")}`);
+});
+
+test("logging time moves the status along with the fields", async () => {
+  const sm = spunmeter([{ key: "OA-9", title: "OMGXI-1 Thing", parent: "OA-1", status: "In Progress" }]);
+  const ctx = { statuses: parseStatuses(["To Do (todo)", "In Progress (in progress)", "In Review (in progress)", "Done (done)"]), map: {}, members: [] };
+  const why = await followJira(sm.call, ctx, "OMGXI-1", "OA-9", { status: { name: "Dev testing", category: "in_progress" }, points: 3 });
+  assert.equal(why, undefined);
+  assert.deepEqual(sm.writes.map(w => w.split(" ")[0]), ["update_issue", "transition_issue"]);
+  assert.match(sm.writes[1], /In Review/);
+});
+
+test("a refused move is reported and keeps the fields; another ticket's issue is left alone", async () => {
+  const sm = spunmeter([{ key: "OA-9", title: "OMGXI-1 Thing", parent: "OA-1", status: "To Do" }]);
+  const ctx = { statuses: parseStatuses(["To Do (todo)", "Blocked (in progress)", "Done (done)"]), map: {}, members: [] };
+  const jira = { status: { name: "Blocked", category: "in_progress" as const }, points: 3 };
+  assert.match((await followJira(sm.call, ctx, "OMGXI-1", "OA-9", jira))!, /can't move to Blocked, only to To Do or |can't move to Blocked, only to In Progress/);
+  assert.deepEqual(sm.writes.map(w => w.split(" ")[0]), ["update_issue"]);
+  await followJira(sm.call, ctx, "OMGXI-2", "OA-9", jira);
+  assert.equal(sm.writes.length, 1);
 });

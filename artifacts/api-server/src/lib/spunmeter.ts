@@ -121,7 +121,8 @@ export const ownTitle = (title: string, ticket: string) => {
   const first = title.toUpperCase().match(JIRA_KEY)?.[0];
   return !first || asJiraKey(first) === asJiraKey(ticket.toUpperCase());
 };
-const mentions = (text: string, ticket: string) => (text.toUpperCase().match(JIRA_KEY) ?? ([] as string[])).includes(ticket.toUpperCase());
+/** Whether a title is this ticket's: a number it only refers to later doesn't make it so. */
+const mentions = (text: string, ticket: string) => !!text.toUpperCase().match(JIRA_KEY) && ownTitle(text, ticket);
 
 /** `issue` reads "OA-12 https://…/browse/OMGXI-7363 - Title": the Jira key is what we log by. */
 export function remoteRow(e: Entry): RemoteRow & { issueKey: string } {
